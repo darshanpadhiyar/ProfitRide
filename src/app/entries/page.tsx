@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useState, useEffect, useMemo, useRef } from "react";
@@ -44,6 +43,12 @@ import { DeliveryEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { extractEarnings } from "@/ai/flows/extract-earnings-flow";
+
+function formatHourlyEarnings(grossEarnings: number, onlineHours: number) {
+  if (!Number.isFinite(onlineHours) || onlineHours <= 0) return "—";
+
+  return `₹${(grossEarnings / onlineHours).toFixed(2)}/hr`;
+}
 
 export default function EntriesPage() {
   const { entries, addEntry, updateEntry, deleteEntry, settings } = useTracker();
@@ -220,7 +225,8 @@ export default function EntriesPage() {
   }, [entries, searchQuery, filterPeriod, filterDate]);
 
   const calculatedFuel = (formData.distance / settings.mileage) * settings.petrolPrice;
-  const estimatedProfit = (formData.earnings + formData.tips + formData.incentive) - (calculatedFuel + formData.manualExpenses);
+  const grossEarnings = formData.earnings + formData.tips + formData.incentive;
+  const estimatedProfit = grossEarnings - (calculatedFuel + formData.manualExpenses);
 
   const currentHrs = Math.floor(formData.onlineHours);
   const currentMins = Math.round((formData.onlineHours % 1) * 60);
@@ -390,6 +396,10 @@ export default function EntriesPage() {
               
               <div className="p-6 bg-primary/5 rounded-[1.5rem] space-y-4 border border-primary/10 neural-glow">
                 <div className="flex justify-between items-center text-[10px] font-black uppercase tracking-widest">
+                  <span className="opacity-50 text-foreground">Gross Earnings per Hour</span>
+                  <output className="text-foreground">{formatHourlyEarnings(grossEarnings, formData.onlineHours)}</output>
+                </div>
+                <div className="flex justify-between items-center text-[10px] font-black uppercase tracking-widest">
                   <span className="opacity-50 text-foreground">Fuel Cost</span>
                   <span className="text-foreground">₹{calculatedFuel.toFixed(2)}</span>
                 </div>
@@ -512,6 +522,7 @@ export default function EntriesPage() {
             </div>
           ) : (
             filteredEntries.map((entry) => {
+              const entryGrossEarnings = entry.earnings + entry.tips + (entry.incentive || 0);
               const h = Math.floor(entry.onlineHours);
               const m = Math.round((entry.onlineHours % 1) * 60);
               return (
@@ -528,7 +539,7 @@ export default function EntriesPage() {
                       <div className="grid grid-cols-3 gap-1 sm:gap-2">
                         <div className="space-y-0.5">
                           <p className="text-[6px] sm:text-[7px] text-muted-foreground font-black uppercase tracking-widest">Gross</p>
-                          <p className="font-black text-[10px] sm:text-xs tracking-tighter text-foreground">₹{entry.earnings + entry.tips + (entry.incentive || 0)}</p>
+                          <p className="font-black text-[10px] sm:text-xs tracking-tighter text-foreground">₹{entryGrossEarnings}</p>
                         </div>
                         <div className="space-y-0.5">
                           <p className="text-[6px] sm:text-[7px] text-secondary font-black uppercase tracking-widest">Profit</p>
@@ -539,6 +550,9 @@ export default function EntriesPage() {
                           <p className="font-black text-[10px] sm:text-xs tracking-tighter whitespace-nowrap text-foreground">{h}h {m}m</p>
                         </div>
                       </div>
+                      <p className="text-[9px] font-black text-muted-foreground">
+                        Gross hourly <span className="text-foreground">{formatHourlyEarnings(entryGrossEarnings, entry.onlineHours)}</span>
+                      </p>
                     </div>
                     <div className="flex gap-1 sm:gap-2 shrink-0">
                       <Button variant="ghost" size="icon" onClick={() => handleEdit(entry)} className="text-muted-foreground hover:bg-primary/10 hover:text-primary rounded-xl h-8 w-8 sm:h-10 sm:w-10 transition-colors">
