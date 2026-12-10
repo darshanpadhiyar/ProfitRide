@@ -171,7 +171,7 @@ export default function Dashboard() {
 
   const currentStats = period === "day" ? stats.day! : period === "week" ? stats.week! : stats.month!;
   const hourlyRate = currentStats.hourlyHours > 0
-    ? `₹${(currentStats.hourlyEarnings / currentStats.hourlyHours).toFixed(2)}/hr`
+    ? `₹${(currentStats.hourlyEarnings / currentStats.hourlyHours).toFixed(2)}`
     : "—";
   const dayStats = stats.day!;
   const yesterdayStats = stats.yesterday!;
