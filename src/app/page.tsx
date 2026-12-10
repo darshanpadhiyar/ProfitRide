@@ -71,17 +71,24 @@ export default function Dashboard() {
     };
 
     const calculateStats = (filteredEntries: any[]) => {
-      return filteredEntries.reduce((acc, curr) => ({
-        earnings: acc.earnings + curr.earnings + curr.tips + (curr.incentive || 0),
-        tips: acc.tips + (curr.tips || 0),
-        incentive: acc.incentive + (curr.incentive || 0),
-        orders: acc.orders + curr.orders,
-        distance: acc.distance + curr.distance,
-        hours: acc.hours + curr.onlineHours,
-        fuel: acc.fuel + curr.fuelCost,
-        expenses: acc.expenses + (curr.manualExpenses || 0),
-        profit: acc.profit + curr.netProfit
-      }), { earnings: 0, tips: 0, incentive: 0, orders: 0, distance: 0, hours: 0, fuel: 0, expenses: 0, profit: 0 });
+      return filteredEntries.reduce((acc, curr) => {
+        const grossEarnings = curr.earnings + (curr.tips || 0) + (curr.incentive || 0);
+        const hasOnlineTime = Number.isFinite(curr.onlineHours) && curr.onlineHours > 0;
+
+        return {
+          earnings: acc.earnings + grossEarnings,
+          tips: acc.tips + (curr.tips || 0),
+          incentive: acc.incentive + (curr.incentive || 0),
+          orders: acc.orders + curr.orders,
+          distance: acc.distance + curr.distance,
+          hours: acc.hours + curr.onlineHours,
+          hourlyEarnings: acc.hourlyEarnings + (hasOnlineTime ? grossEarnings : 0),
+          hourlyHours: acc.hourlyHours + (hasOnlineTime ? curr.onlineHours : 0),
+          fuel: acc.fuel + curr.fuelCost,
+          expenses: acc.expenses + (curr.manualExpenses || 0),
+          profit: acc.profit + curr.netProfit
+        };
+      }, { earnings: 0, tips: 0, incentive: 0, orders: 0, distance: 0, hours: 0, hourlyEarnings: 0, hourlyHours: 0, fuel: 0, expenses: 0, profit: 0 });
     };
 
     const referenceDate = selectedDate;
@@ -163,6 +170,9 @@ export default function Dashboard() {
   if (!user) return null;
 
   const currentStats = period === "day" ? stats.day! : period === "week" ? stats.week! : stats.month!;
+  const hourlyRate = currentStats.hourlyHours > 0
+    ? `₹${(currentStats.hourlyEarnings / currentStats.hourlyHours).toFixed(2)}`
+    : "—";
   const dayStats = stats.day!;
   const yesterdayStats = stats.yesterday!;
   
@@ -380,6 +390,7 @@ export default function Dashboard() {
         <TabsContent value={period} className="space-y-6 mt-6 focus-visible:outline-none">
           <div className="grid grid-cols-2 gap-4">
             <StatCard title="Total Earnings" value={`₹${currentStats.earnings.toFixed(0)}`} icon={Wallet} color="text-primary" bg="bg-primary/10" />
+            <StatCard title="Gross Earnings per Hour" value={hourlyRate} icon={Clock} color="text-amber-400" bg="bg-amber-400/10" />
             <StatCard title="Tips" value={`₹${currentStats.tips.toFixed(0)}`} icon={Coins} color="text-emerald-400" bg="bg-emerald-400/10" />
             <StatCard title="Incentives" value={`₹${currentStats.incentive.toFixed(0)}`} icon={Gift} color="text-secondary" bg="bg-secondary/10" />
             <StatCard title="Orders" value={currentStats.orders} icon={Package} color="text-blue-400" bg="bg-blue-400/10" />
