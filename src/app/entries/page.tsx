@@ -47,7 +47,7 @@ import { extractEarnings } from "@/ai/flows/extract-earnings-flow";
 function formatHourlyEarnings(grossEarnings: number, onlineHours: number) {
   if (!Number.isFinite(onlineHours) || onlineHours <= 0) return "—";
 
-  return `₹${(grossEarnings / onlineHours).toFixed(2)}/hr`;
+  return `₹${(grossEarnings / onlineHours).toFixed(2)}`;
 }
 
 export default function EntriesPage() {
