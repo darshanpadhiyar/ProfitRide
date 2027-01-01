@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutDashboard, ListPlus, Settings, CalendarCheck } from "lucide-react";
+import { LayoutDashboard, ListPlus, Settings, CalendarCheck, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const items = [
   { icon: LayoutDashboard, label: "Home", href: "/" },
   { icon: ListPlus, label: "Logs", href: "/entries" },
   { icon: CalendarCheck, label: "Attendance", href: "/attendance" },
+  { icon: Wrench, label: "Vehicle", href: "/maintenance" },
   { icon: Settings, label: "Settings", href: "/settings" },
 ];
 

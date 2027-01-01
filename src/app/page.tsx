@@ -5,6 +5,7 @@ import { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useTracker } from "@/hooks/use-tracker";
 import { useUser } from "@/firebase";
+import { MaintenanceSummary } from "@/components/layout/maintenance-summary";
 import { BottomNav } from "@/components/layout/bottom-nav";
 import { Card, CardContent } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -307,6 +308,8 @@ export default function Dashboard() {
           )}
         </CardContent>
       </Card>
+
+      <MaintenanceSummary entries={entries} />
 
       <Tabs defaultValue="day" onValueChange={setPeriod} className="w-full">
         <TabsList className="grid w-full grid-cols-3 p-1.5 glass rounded-[1.5rem] h-14">

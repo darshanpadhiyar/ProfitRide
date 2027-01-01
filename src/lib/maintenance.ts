@@ -1,0 +1,77 @@
+export const TASKS = [
+  ['oil', 'Engine oil'], ['service', 'Full service'], ['chain', 'Chain clean / lube'],
+  ['tyres', 'Tyres'], ['brakes', 'Brakes'], ['airFilter', 'Air filter'],
+  ['forkOil', 'Fork oil'], ['battery', 'Battery'], ['insurance', 'Insurance'],
+  ['puc', 'PUC'], ['other', 'Other'],
+] as const;
+export type Task = typeof TASKS[number][0];
+export type Interval = { km: number; days: number };
+export type Vehicle = { name: string; odometer: number; readingDate: string; autoKm: boolean };
+export type MaintenanceRecord = {
+  key: string; task: Task; date: string; odometer: number; cost: number; notes: string;
+};
+export type Maintenance = { vehicle: Vehicle | null; intervals: Record<Task, Interval>; records: MaintenanceRecord[] };
+export type TripDistance = { date: string; distance: number };
+
+export function todayLocal(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+export function addCalendarDays(date: string, days: number): string {
+  const d = new Date(date + 'T00:00:00Z');
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to + 'T00:00:00Z') - Date.parse(from + 'T00:00:00Z')) / 86400000);
+}
+export function emptyMaintenance(): Maintenance {
+  const intervals = Object.fromEntries(TASKS.map(([task]) => [task, { km: 0, days: 0 }])) as Record<Task, Interval>;
+  // Editable starting suggestions, not manufacturer specifications.
+  intervals.oil = { km: 4000, days: 0 };
+  intervals.service = { km: 6000, days: 180 };
+  return { vehicle: null, intervals, records: [] };
+}
+export function currentOdometer(vehicle: Vehicle, trips: TripDistance[], today: string): number {
+  // Reading is the end-of-day baseline. This avoids counting the same day's log twice.
+  return vehicle.odometer + (vehicle.autoKm ? trips.reduce((sum, trip) =>
+    trip.date > vehicle.readingDate && trip.date <= today && Number.isFinite(trip.distance) && trip.distance > 0
+      ? sum + trip.distance : sum, 0) : 0);
+}
+export type MaintenanceDue = {
+  task: Task; label: string; last: MaintenanceRecord | null; dueKm: number | null;
+  dueDate: string | null; kmLeft: number | null; daysLeft: number | null;
+  status: 'missing' | 'due' | 'soon' | 'ok'; progress: number;
+};
+export function calculateDue(data: Maintenance, trips: TripDistance[], today: string): MaintenanceDue[] {
+  if (!data.vehicle) return [];
+  const odometer = currentOdometer(data.vehicle, trips, today);
+  return TASKS.flatMap<MaintenanceDue>(([task, label]) => {
+    const interval = data.intervals[task];
+    if (!interval || (!interval.km && !interval.days)) return [];
+    const last = data.records.filter(r => r.task === task && r.date <= today)
+      .sort((a, b) => b.date.localeCompare(a.date) || b.odometer - a.odometer)[0];
+    if (!last) return [{ task, label, last: null, dueKm: null, dueDate: null, kmLeft: null, daysLeft: null, status: 'missing' as const, progress: 0 }];
+    const dueKm = interval.km > 0 ? last.odometer + interval.km : null;
+    const dueDate = interval.days > 0 ? addCalendarDays(last.date, interval.days) : null;
+    const kmLeft = dueKm === null ? null : dueKm - odometer;
+    const daysLeft = dueDate === null ? null : daysBetween(today, dueDate);
+    const status = (kmLeft !== null && kmLeft <= 0) || (daysLeft !== null && daysLeft <= 0) ? 'due' :
+      (kmLeft !== null && kmLeft <= Math.min(500, interval.km * 0.2)) || (daysLeft !== null && daysLeft <= 7) ? 'soon' : 'ok';
+    const progress = Math.max(0, Math.min(100, Math.max(
+      interval.km > 0 ? (odometer - last.odometer) / interval.km * 100 : 0,
+      interval.days > 0 ? daysBetween(last.date, today) / interval.days * 100 : 0)));
+    return [{ task, label, last, dueKm, dueDate, kmLeft, daysLeft, status, progress }];
+  });
+}
+export function calendarEvent(label: string, dueDate: string, uid: string, now = new Date()): string {
+  const date = dueDate.replace(/-/g, '');
+  const next = addCalendarDays(dueDate, 1).replace(/-/g, '');
+  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const escape = (s: string) => s.replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//ProfitRide//Maintenance//EN', 'BEGIN:VEVENT',
+    'UID:' + escape(uid) + '@profitride', 'DTSTAMP:' + stamp,
+    'DTSTART;VALUE=DATE:' + date, 'DTEND;VALUE=DATE:' + next,
+    'SUMMARY:' + escape(label + ' due'), 'DESCRIPTION:Check odometer too. Service may be due earlier by distance.',
+    'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', 'DESCRIPTION:Maintenance due tomorrow',
+    'END:VALARM', 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+}
