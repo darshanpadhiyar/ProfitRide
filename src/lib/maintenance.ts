@@ -66,6 +66,20 @@ export function calculateDue(data: Maintenance, trips: TripDistance[], today: st
     return [{ task, label, last, dueKm, dueDate, kmLeft, daysLeft, status, progress, estimatedKmDate }];
   });
 }
+// The earlier of a fixed time limit and a mileage-based forecast.
+export function nextServiceDate(item: MaintenanceDue): { date: string; estimated: boolean } | null {
+  if (item.estimatedKmDate && (!item.dueDate || item.estimatedKmDate < item.dueDate))
+    return {date:item.estimatedKmDate, estimated:true};
+  return item.dueDate ? {date:item.dueDate, estimated:false} : null;
+}
+
+// Urgent tasks never get buried below optional reminders or missing history.
+export function prioritizeServices(items: MaintenanceDue[]): MaintenanceDue[] {
+  const order = {due:0,soon:1,missing:2,ok:3};
+  return [...items].sort((a,b) => order[a.status]-order[b.status] ||
+    (a.status === 'missing' ? 0 : b.progress-a.progress));
+}
+
 export function calendarEvent(label: string, dueDate: string, uid: string, now = new Date()): string {
   const date = dueDate.replace(/-/g, '');
   const next = addCalendarDays(dueDate, 1).replace(/-/g, '');

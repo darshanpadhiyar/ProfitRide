@@ -99,3 +99,15 @@ test('combined bill resets all selected services once, edits and deletes restore
   assert.equal(map([old,record]).service.dueKm,36000);
   assert.equal(maintenanceExpense([old,record]),0);
 });
+
+test('due services are first; future calendar picks the earliest limit', async()=>{
+  const {prioritizeServices,nextServiceDate}=await import('../src/lib/maintenance.ts');
+  const d={...emptyMaintenance(),vehicle,records:[{...record,key:'service',task:'service',odometer:34800,date:today},record]};
+  const due=calculateDue(d,trips,today);
+  assert.deepEqual(prioritizeServices(due).map(i=>i.status),['due','missing','ok']);
+  const base=due.find(i=>i.task==='service');
+  assert.equal(nextServiceDate({...base,dueDate:'2027-07-08',estimatedKmDate:'2027-02-08'}).estimated,true);
+  assert.deepEqual(nextServiceDate({...base,dueDate:'2027-01-18',estimatedKmDate:'2027-02-08'}),{date:'2027-01-18',estimated:false});
+  assert.deepEqual(nextServiceDate({...base,dueDate:null,estimatedKmDate:'2027-02-08'}),{date:'2027-02-08',estimated:true});
+  assert.equal(nextServiceDate({...base,dueDate:null,estimatedKmDate:null}),null);
+});

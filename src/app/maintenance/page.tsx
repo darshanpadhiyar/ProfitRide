@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Wrench, Plus, CalendarDays, Pencil, Trash2, Settings2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock } from 'lucide-react';
-import { calculateDue, calendarEvent, currentOdometer, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, PASSION_PLUS_MANUAL, applyPassionPlusPreset, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
+import { calculateDue, prioritizeServices, nextServiceDate, calendarEvent, currentOdometer, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, PASSION_PLUS_MANUAL, applyPassionPlusPreset, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
 
 const num = (value: string) => value.trim() === '' ? NaN : Number(value);
 const validNumber = (value: number, max: number) => Number.isFinite(value) && value >= 0 && value <= max;
@@ -50,8 +50,10 @@ export default function MaintenancePage() {
   useEffect(() => { setMode(null); setMessage(''); }, [user?.uid]);
 
   const odometer = data.vehicle ? currentOdometer(data.vehicle, entries, today) : 0;
-  const due = calculateDue(data, entries, today);
+  const due = prioritizeServices(calculateDue(data, entries, today));
   const urgentCount = due.filter(i=>i.status === 'due').length;
+  const soonCount = due.filter(i=>i.status === 'soon').length;
+  const missingCore = due.filter(i=>CORE_TASKS.includes(i.task) && i.status === 'missing').length;
   const extraDue = due.filter(i=> !CORE_TASKS.includes(i.task) && i.status !== 'due' && i.status !== 'soon');
   const visibleDue = showExtraDue ? due : due.filter(i=> CORE_TASKS.includes(i.task) || i.status === 'due' || i.status === 'soon');
   const records = [...data.records].sort((a,b) => b.date.localeCompare(a.date) || b.odometer - a.odometer);
@@ -95,7 +97,7 @@ export default function MaintenancePage() {
     const cost = record.cost === '' && past ? 0 : num(record.cost);
     if (!record.date || record.date > today || !validNumber(value, 10000000) || !validNumber(cost, 10000000))
       return setMessage('Enter a valid date, km and amount (0 if free).');
-    if (record.odometerEstimated && record.date !== today && !record.key) return setMessage('Enter the meter reading for that past date.');
+    if (record.odometerEstimated && record.date !== today && (!record.key || data.records.find(r=>r.key===record.key)?.date !== record.date)) return setMessage('Enter the meter reading for that past date.');
     const tasks = normalizeTasks(record.tasks);
     if (!tasks.length) return setMessage('Select at least one completed service.');
     const next: MaintenanceRecord = { ...record, task: tasks[0], tasks, key: record.key || crypto.randomUUID(), odometer: value, cost, notes: record.notes.trim() };
@@ -117,7 +119,7 @@ export default function MaintenancePage() {
     const url = URL.createObjectURL(new Blob([calendarEvent(label, date, task + '-' + key)], { type: 'text/calendar;charset=utf-8' }));
     const a = document.createElement('a'); a.href = url; a.download = 'ProfitRide-' + task + '.ics'; a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setMessage('Open the calendar file to add the alert.');
+    setMessage('Import the calendar file for a phone alert. Export again if the estimate changes.');
   }
   function close() { if (!busy) {setMode(null);setMessage('');} }
 
@@ -161,20 +163,27 @@ export default function MaintenancePage() {
         <Button className="w-full h-12 text-base rounded-xl font-semibold text-slate-950 shadow-md shadow-primary/20" disabled={busy||!!error} onClick={()=>openRecord()}><Plus className="w-5 h-5 mr-2"/> Add service</Button>
       </section>
       <section className="space-y-3" aria-labelledby="next-service-title">
-        <div className="flex items-center justify-between gap-2"><h2 id="next-service-title" className="font-bold text-lg">Next service</h2>{urgentCount>0?<span className="inline-flex items-center gap-1 rounded-full bg-red-100 dark:bg-red-500/20 px-2.5 py-1 text-xs font-semibold text-red-800 dark:text-red-200"><CircleAlert className="h-3.5 w-3.5"/>{urgentCount} due now</span>:<span className="text-xs text-muted-foreground">Auto reminders</span>}</div>
+        <div className="flex items-center justify-between gap-2"><h2 id="next-service-title" className="font-bold text-lg">Next service</h2>{urgentCount>0?<span className="inline-flex items-center gap-1 rounded-full bg-red-100 dark:bg-red-500/20 px-2.5 py-1 text-xs font-semibold text-red-800 dark:text-red-200"><CircleAlert className="h-3.5 w-3.5"/>{urgentCount} due now</span>:<span className="text-xs text-muted-foreground">{soonCount ? soonCount+' due soon' : "Auto reminders"}</span>}</div>
+        {missingCore > 0 && <div className="flex items-start gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-3">
+          <History className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden/>
+          <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Add your last service</p><p className="mt-1 text-xs text-muted-foreground">One entry for all jobs from the same visit.</p></div>
+          <Button variant="outline" size="sm" className="h-11 shrink-0 rounded-xl" onClick={()=>openRecord(undefined,undefined,true)} disabled={busy||!!error}>Add past</Button>
+        </div>}
         {due.length===0 && <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">No reminders. Add one in settings.</p>}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {visibleDue.map(item => {
           const remaining = item.kmLeft === null ? '' : item.kmLeft < 0 ? km(Math.abs(item.kmLeft))+' overdue' : item.kmLeft===0 ? 'Due now' : km(item.kmLeft)+' left';
           const dateDue = item.daysLeft !== null && item.daysLeft <= 0;
-          const main = !item.last ? 'Last service not set' : dateDue ? 'Date due' : remaining || (item.dueDate ? niceDate(item.dueDate) : '');
+          const dateRemaining = item.daysLeft === null ? '' : item.daysLeft < 0 ? Math.abs(item.daysLeft)+' days overdue' : item.daysLeft===0 ? 'Due today' : item.daysLeft+' days left';
+          const main = !item.last ? 'Last service not set' : dateDue ? dateRemaining : remaining || dateRemaining;
           const rule = data.intervals[item.task];
           const intervalText = 'Every ' + [rule.km > 0 ? km(rule.km) : '', rule.days > 0 ? rule.days + ' days' : ''].filter(Boolean).join(' or ');
-          const secondary = item.last && (item.dueDate || item.estimatedKmDate) ? (item.dueDate && (!item.estimatedKmDate || item.dueDate <= item.estimatedKmDate) ? 'By '+niceDate(item.dueDate) : 'Est. '+niceDate(item.estimatedKmDate!)) : intervalText;
+          const nextDate = nextServiceDate(item);
+          const secondary = item.last ? [item.dueKm !== null ? 'Target: '+(item.last.odometerEstimated?'≈ ':'')+km(item.dueKm):'', nextDate && item.status !== 'due' ? (nextDate.estimated?'Est. ':'By ')+niceDate(nextDate.date):''].filter(Boolean).join(' · ') : intervalText;
           const Icon = taskIcon(item.task);
           const theme = statusStyles[item.status];
           const approximate = !!item.last && item.kmLeft!==null && item.kmLeft!==0 && (data.vehicle?.autoKm || item.last.odometerEstimated) && !dateDue;
-          return <Card key={item.task} className="rounded-2xl border border-border/80 bg-card shadow-sm"><CardContent className="p-4 space-y-3">
+          return <Card key={item.task} className={'rounded-2xl border bg-card shadow-sm '+(item.status==='due'?'border-red-400/70 dark:border-red-500/50':item.status==='soon'?'border-amber-400/60 dark:border-amber-500/40':'border-border/80')}><CardContent className="p-4 space-y-3">
             <div className="flex items-start justify-between gap-2">
               <div className="flex items-center gap-2.5 min-w-0"><div className="flex items-center justify-center h-9 w-9 rounded-xl bg-primary/10 text-primary shrink-0"><Icon className="h-5 w-5" aria-hidden/></div><h3 className="font-semibold text-sm leading-snug">{item.label}</h3></div>
               <span className={'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold '+theme.badge}>{theme.label}</span>
@@ -185,7 +194,7 @@ export default function MaintenancePage() {
             </div>
             {item.last && <>
               <div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-label={item.label+' interval used'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(item.progress)}><div className={'h-full rounded-full '+theme.bar} style={{width:item.progress+'%'}}/></div>
-              <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1 font-medium">Details</summary><div className="mt-2 rounded-xl bg-muted/40 p-3 space-y-1"><p>{intervalText}</p><p>Last: {niceDate(item.last.date)} · {item.last.odometerEstimated?'≈ ':''}{km(item.last.odometer)}</p>{item.dueKm!==null&&<p>Due at {item.last.odometerEstimated?'≈ ':''}{km(item.dueKm)}</p>}{item.dueDate&&<p>Calendar due: {niceDate(item.dueDate)}</p>}<div className="flex flex-wrap gap-1 pt-1"><Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>openInterval(item.task)}>Edit reminder</Button>{item.dueDate&&<Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>downloadCalendar(item.label,item.dueDate!,item.task,item.last!.key)}><CalendarDays className="w-4 h-4 mr-1"/> Calendar</Button>}</div></div></details>
+              <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1 font-medium">Details</summary><div className="mt-2 rounded-xl bg-muted/40 p-3 space-y-1"><p>{intervalText}</p><p>Last: {niceDate(item.last.date)} · {item.last.odometerEstimated?'≈ ':''}{km(item.last.odometer)}</p>{item.dueKm!==null&&<p>Due at {item.last.odometerEstimated?'≈ ':''}{km(item.dueKm)}</p>}{item.dueDate&&<p>Calendar due: {niceDate(item.dueDate)}</p>}<div className="flex flex-wrap gap-1 pt-1"><Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>openInterval(item.task)}>Edit reminder</Button>{nextDate&&item.status!=='due'&&nextDate.date>=today&&<Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>downloadCalendar(item.label,nextDate.date,item.task,item.last!.key)}><CalendarDays className="w-4 h-4 mr-1"/> {nextDate.estimated?"Est. calendar":"Calendar"}</Button>}</div></div></details>
             </>}
           </CardContent></Card>;
         })}
@@ -211,7 +220,7 @@ export default function MaintenancePage() {
         {message&&<p role="status" className="rounded-xl bg-muted p-3 text-sm">{message}</p>}
         {mode==='vehicle'&&<form onSubmit={saveVehicle} className="space-y-3">
           <Label className="block space-y-2"><span className="block">Actual meter (km)</span><Input autoFocus className={field} type="number" inputMode="decimal" required min="0" step="0.1" placeholder="31400" value={vehicle.odometer} onChange={e=>setVehicle({...vehicle,odometer:e.target.value,readingDate:today})}/></Label>
-          <p className="text-xs text-muted-foreground">{vehicle.name} · {niceDate(vehicle.readingDate)} · {vehicle.autoKm?'Auto KM on':'Auto KM off'}</p>
+          <p className="text-xs text-muted-foreground">{vehicle.name} · {niceDate(vehicle.readingDate)} · {vehicle.autoKm?'Auto KM on':'Auto KM off'}</p>{data.vehicle && data.vehicle.autoKm && <p className="text-xs text-muted-foreground">Current trip-based estimate: ≈ {km(odometer)}. Saving an actual reading resets the estimate from the selected day; enter it after your last ride.</p>}
           {!data.vehicle && <label className="flex items-center gap-2 rounded-xl bg-primary/10 p-3 text-sm"><input type="checkbox" checked={vehiclePreset} onChange={e=>setVehiclePreset(e.target.checked)}/> Passion Plus delivery service preset</label>}
           <Button type="button" variant="ghost" className="w-full justify-between" onClick={()=>setDetails(!details)}>Bike name &amp; settings <ChevronDown className="w-4 h-4"/></Button>
           {details&&<div className="space-y-3"><Label className="block space-y-1">Bike name<Input className={field} required maxLength={80} value={vehicle.name} onChange={e=>{setVehicle({...vehicle,name:e.target.value});if(!data.vehicle)setVehiclePreset(/passion\s*plus/i.test(e.target.value));}}/></Label><Label className="block space-y-1">Reading date<Input className={field} type="date" required max={today} value={vehicle.readingDate} onChange={e=>setVehicle({...vehicle,readingDate:e.target.value})}/></Label><label className="flex gap-2 text-sm"><input type="checkbox" checked={vehicle.autoKm} onChange={e=>setVehicle({...vehicle,autoKm:e.target.checked})}/> Count trip km automatically (same bike only)</label>{data.vehicle&&<Button type="button" variant="ghost" className="w-full text-destructive" disabled={busy} onClick={()=>{if(window.confirm('Delete this bike, all maintenance records and reminders? Trip logs stay unchanged; service costs are removed from profit.'))void submit(()=>change(()=>emptyMaintenance()),'Bike and maintenance history deleted.');}}>Delete bike &amp; history</Button>}</div>}
@@ -226,7 +235,7 @@ export default function MaintenancePage() {
           {!details&&<div className="rounded-xl border bg-muted/30 p-3 flex justify-between items-center gap-2 text-sm"><div className="min-w-0 space-y-1"><p className="font-medium flex items-center gap-2"><CalendarDays className="h-4 w-4 text-muted-foreground shrink-0"/>{niceDate(record.date)}</p><p className="text-xs text-muted-foreground flex items-center gap-2"><Gauge className="h-4 w-4 shrink-0"/>{record.odometerEstimated?'Estimated: ':''}{km(num(record.odometer))}</p></div><Button type="button" size="sm" variant="ghost" className="h-11 shrink-0 rounded-xl" onClick={()=>setDetails(true)}>Edit details</Button></div>}
           {!past&&<label className="flex gap-2 items-center text-sm min-h-11"><input className="h-4 w-4 shrink-0 accent-primary" type="checkbox" checked={!record.includeInProfit} onChange={e=>setRecord({...record,includeInProfit:!e.target.checked})}/> Exclude from profit (already counted)</label>}
           {details&&<div className="space-y-3">
-            <Label className="block space-y-1">Date<Input className={field} type="date" max={today} required value={record.date} onChange={e=>setRecord({...record,date:e.target.value,odometer:!record.key&&e.target.value!==today?'':record.odometer,odometerEstimated:!record.key&&e.target.value!==today?false:record.odometerEstimated})}/></Label>
+            <Label className="block space-y-1">Date<Input className={field} type="date" max={today} required value={record.date} onChange={e=>setRecord({...record,date:e.target.value,odometer:e.target.value!==record.date?'':record.odometer,odometerEstimated:e.target.value!==record.date?false:record.odometerEstimated})}/></Label>
             <Label className="block space-y-1">Meter (km){record.odometerEstimated?' · estimated':''}<Input className={field} type="number" inputMode="decimal" min="0" step="0.1" required value={record.odometer} onChange={e=>setRecord({...record,odometer:e.target.value,odometerEstimated:false})}/></Label>
             {record.odometerEstimated&&<p className="text-xs text-muted-foreground">Correct with actual meter for more accurate reminders.</p>}
             {past&&<label className="flex gap-2 text-xs"><input type="checkbox" checked={record.includeInProfit} onChange={e=>setRecord({...record,includeInProfit:e.target.checked})}/> Include old cost in profit</label>}
