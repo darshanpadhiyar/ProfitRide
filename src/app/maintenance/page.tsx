@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, useRef, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { useUser } from '@/firebase';
 import { useTracker } from '@/hooks/use-tracker';
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Wrench, Plus, CalendarDays, Pencil, Trash2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock, Bell, ArrowLeft } from 'lucide-react';
 import { calculateDue, prioritizeServices, nextServiceDate, calendarEvent, currentOdometer, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
@@ -42,6 +43,8 @@ export default function MaintenancePage() {
   const [intervalEditing, setIntervalEditing] = useState(false);
   const [showOtherReminders, setShowOtherReminders] = useState(false);
   const [past, setPast] = useState(false);
+  const [meterDateTouched, setMeterDateTouched] = useState(false);
+  const dialogTitleRef = useRef<HTMLHeadingElement>(null);
   const [vehicle, setVehicle] = useState({ name: '', odometer: '', readingDate: '', autoKm: true });
   const [record, setRecord] = useState<RecordForm>({ key: '', task: 'oil', tasks: ['oil'], date: '', odometer: '', cost: '', notes: '', includeInProfit: true, odometerEstimated: true });
   const [interval, setInterval] = useState({ task: 'oil' as Task, km: '', days: '' });
@@ -61,8 +64,8 @@ export default function MaintenancePage() {
 
   function openVehicle() {
     const v = data.vehicle;
-    setVehicle({ name: v?.name ?? 'My bike', odometer: v ? String(v.odometer) : '', readingDate: v?.readingDate ?? today, autoKm: v?.autoKm ?? true });
-    setDetails(false); setMessage(''); setMode('vehicle');
+    setVehicle({ name: v?.name ?? 'My vehicle', odometer: v ? String(v.odometer) : '', readingDate: v?.readingDate ?? today, autoKm: v?.autoKm ?? true });
+    setMeterDateTouched(false); setDetails(false); setMessage(''); setMode('vehicle');
   }
   function openRecord(task?: Task, existing?: MaintenanceRecord, previous = false) {
     setPast(previous); setDetails(previous || !!existing || !data.vehicle?.autoKm);
@@ -95,9 +98,9 @@ export default function MaintenancePage() {
     e.preventDefault();
     const value = num(vehicle.odometer);
     if (!vehicle.name.trim() || !validNumber(value, 10000000) || !vehicle.readingDate || vehicle.readingDate > today)
-      return setMessage('Enter your actual bike meter reading and a valid date.');
+      return setMessage('Enter your vehicle name, actual meter reading and valid date.');
     const next: Vehicle = { ...vehicle, name: vehicle.name.trim(), odometer: value };
-    void submit(() => change(d => ({ ...d, vehicle: next })), 'Bike saved.');
+    void submit(() => change(d => ({ ...d, vehicle: next })), 'Vehicle saved.');
   }
   function saveRecord(e: FormEvent) {
     e.preventDefault();
@@ -146,9 +149,9 @@ export default function MaintenancePage() {
     {message && !mode && <p role="status" className="flex items-start gap-2 rounded-xl border bg-card p-3 text-sm"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"/>{message}</p>}
     {!data.vehicle ? <Card className="rounded-3xl overflow-hidden border-primary/20 bg-card shadow-sm"><CardContent className="p-5 sm:p-6 space-y-4">
       <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Bike className="w-8 h-8"/></div>
-      <div className="space-y-1"><h2 className="font-bold text-xl">Set up your bike once</h2><p className="text-sm text-muted-foreground">Your trip logs update your km. We calculate when maintenance is due.</p></div>
-      <div className="rounded-xl border border-border bg-muted/30 p-3 flex items-center gap-3"><Bell className="w-5 h-5 text-primary shrink-0"/><p className="text-sm text-muted-foreground">Choose your own service reminders for any bike.</p></div>
-      <Button className="w-full h-12 rounded-xl text-base font-semibold" disabled={!!error||busy} onClick={openVehicle}>Set up bike <ChevronRight className="w-5 h-5 ml-1"/></Button>
+      <div className="space-y-1"><h2 className="font-bold text-xl">Set up your vehicle once</h2><p className="text-sm text-muted-foreground">Your trip logs update your km. We calculate when maintenance is due.</p></div>
+      <div className="rounded-xl border border-border bg-muted/30 p-3 flex items-center gap-3"><Bell className="w-5 h-5 text-primary shrink-0"/><p className="text-sm text-muted-foreground">Choose your own service reminders for any vehicle.</p></div>
+      <Button className="w-full h-12 rounded-xl text-base font-semibold" disabled={!!error||busy} onClick={openVehicle}>Set up vehicle <ChevronRight className="w-5 h-5 ml-1"/></Button>
     </CardContent></Card> : <>
       <section className="space-y-3">
         <Card className="relative overflow-hidden rounded-[1.5rem] border border-sky-500/20 bg-gradient-to-br from-[#102e49] via-[#10283d] to-[#091c2d] text-white shadow-lg">
@@ -224,16 +227,41 @@ export default function MaintenancePage() {
     </>}
 
     <Dialog open={!!mode} onOpenChange={v=>{if(!v)close();}}>
-      <DialogContent className="w-[94vw] max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl border-border bg-background p-4 gap-4 sm:p-6">
-        <DialogHeader className="text-left pr-7"><DialogTitle className="text-xl font-bold leading-tight">{mode==='vehicle'?(data.vehicle?'Edit bike':'Set up bike'):mode==='interval'?(intervalEditing?'Edit reminder':'Reminder settings'):record.key?'Edit service':past?'Last service':'Add service'}</DialogTitle><DialogDescription>{mode==='vehicle'?'Use your actual meter at the end of a completed day.':mode==='interval'?(intervalEditing?'Choose a distance or time limit for this service.':'Choose which services you want to track.'):past?'Enter the last known date and km.':'Select all completed jobs and enter one total bill.'}</DialogDescription></DialogHeader>
+      <DialogContent onOpenAutoFocus={event=>{if(mode==='vehicle'&&dialogTitleRef.current){event.preventDefault();dialogTitleRef.current.focus({preventScroll:true});}}} className="w-[94vw] max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl border-border bg-background p-4 gap-4 sm:p-6">
+        <DialogHeader className="text-left pr-7"><DialogTitle ref={dialogTitleRef} tabIndex={-1} className="text-xl font-bold leading-tight outline-none">{mode==='vehicle'?(data.vehicle?'Edit meter':'Set up vehicle'):mode==='interval'?(intervalEditing?'Edit reminder':'Reminder settings'):record.key?'Edit service':past?'Last service':'Add service'}</DialogTitle><DialogDescription>{mode==='vehicle'?'Manage your vehicle details and actual meter reading.':mode==='interval'?(intervalEditing?'Choose a distance or time limit for this service.':'Choose which services you want to track.'):past?'Enter the last known date and km.':'Select all completed jobs and enter one total bill.'}</DialogDescription></DialogHeader>
         {message&&<p role="status" className="rounded-xl bg-muted p-3 text-sm">{message}</p>}
         {mode==='vehicle'&&<form onSubmit={saveVehicle} className="space-y-3">
-          {!data.vehicle&&<Label className="block space-y-1">Bike name<Input className={field} required maxLength={80} value={vehicle.name} onChange={e=>setVehicle({...vehicle,name:e.target.value})}/></Label>}
-          <Label className="block space-y-2"><span className="block">Actual meter (km)</span><Input autoFocus className={field} type="number" inputMode="decimal" required min="0" step="0.1" placeholder="31400" value={vehicle.odometer} onChange={e=>setVehicle({...vehicle,odometer:e.target.value,readingDate:today})}/></Label>
-          <p className="text-xs text-muted-foreground">{vehicle.name} · {niceDate(vehicle.readingDate)} · {vehicle.autoKm?'Auto KM on':'Auto KM off'}</p>{data.vehicle && data.vehicle.autoKm && <p className="text-xs text-muted-foreground">Current trip-based estimate: ≈ {km(odometer)}. Saving an actual reading resets the estimate from the selected day; enter it after your last ride.</p>}
-          <Button type="button" variant="ghost" className="w-full justify-between" onClick={()=>setDetails(!details)}>Bike name &amp; settings <ChevronDown className="w-4 h-4"/></Button>
-          {details&&<div className="space-y-3">{data.vehicle&&<Label className="block space-y-1">Bike name<Input className={field} required maxLength={80} value={vehicle.name} onChange={e=>setVehicle({...vehicle,name:e.target.value})}/></Label>}<Label className="block space-y-1">Reading date<Input className={field} type="date" required max={today} value={vehicle.readingDate} onChange={e=>setVehicle({...vehicle,readingDate:e.target.value})}/></Label><label className="flex gap-2 text-sm"><input type="checkbox" checked={vehicle.autoKm} onChange={e=>setVehicle({...vehicle,autoKm:e.target.checked})}/> Count trip km automatically (same bike only)</label>{data.vehicle&&<Button type="button" variant="ghost" className="w-full text-destructive" disabled={busy} onClick={()=>{if(window.confirm('Delete this bike, all maintenance records and reminders? Trip logs stay unchanged; service costs are removed from profit.'))void submit(()=>change(()=>emptyMaintenance()),'Bike and maintenance history deleted.');}}>Delete bike &amp; history</Button>}</div>}
-          <Button type="submit" disabled={busy} className="w-full h-12">Save bike</Button>
+          {data.vehicle&&<div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#102e49] to-[#091c2d] text-white p-4 border border-sky-500/20">
+            <Gauge className="absolute -right-4 -bottom-8 h-28 w-28 text-sky-300/10 pointer-events-none" aria-hidden/>
+            <div className="relative flex items-center gap-3">
+              <div className="h-11 w-11 shrink-0 rounded-xl bg-white/10 grid place-items-center"><Gauge className="h-6 w-6 text-sky-200"/></div>
+              <div className="min-w-0"><p className="text-xs text-sky-100/80">{data.vehicle.autoKm?'Current estimated meter':'Last saved meter'}</p><p className="mt-1 font-bold text-2xl tabular-nums leading-tight">{data.vehicle.autoKm?'≈ ':''}{Math.round(odometer).toLocaleString('en-IN')} <span className="text-sm font-medium text-sky-100/80">km</span></p></div>
+            </div>
+            <p className="relative mt-3 pt-2 border-t border-white/15 text-xs text-sky-100/80">Actual reading: {km(data.vehicle.odometer)} · {niceDate(data.vehicle.readingDate)}</p>
+          </div>}
+          <div className="space-y-2">
+            <Label htmlFor="vehicle-name" className="font-semibold">Vehicle name</Label>
+            <Input id="vehicle-name" className={field} required maxLength={80} placeholder="Your vehicle" value={vehicle.name} onChange={e=>setVehicle(v=>({...v,name:e.target.value}))}/>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="actual-meter" className="flex items-center gap-2 font-semibold"><Gauge className="h-4 w-4 text-primary"/> Actual meter (km)</Label>
+            <div className="relative"><Input id="actual-meter" className={field+' h-14 pr-12 font-bold text-xl tabular-nums'} type="number" inputMode="decimal" required min="0" max="10000000" step="0.1" placeholder="Enter km" value={vehicle.odometer} onChange={e=>setVehicle(v=>({...v,odometer:e.target.value,readingDate:meterDateTouched?v.readingDate:today}))}/><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">km</span></div>
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="reading-date" className="flex items-center gap-2 font-semibold"><CalendarDays className="h-4 w-4 text-primary"/> Reading date</Label>
+            <Input id="reading-date" className={field} type="date" required max={today} value={vehicle.readingDate} onChange={e=>{setMeterDateTouched(true);setVehicle(v=>({...v,readingDate:e.target.value}));}}/>
+            <p className="text-xs text-muted-foreground leading-relaxed">Read the meter after your last ride.</p>
+          </div>
+          <div className="rounded-2xl border bg-card p-3 flex items-center gap-3">
+            <div className="flex-1 min-w-0"><Label htmlFor="vehicle-auto-km" className="block font-semibold text-sm">Auto KM tracking</Label><p id="auto-km-help" className="mt-1 text-xs text-muted-foreground leading-relaxed">Adds trip distance after the reading date (same vehicle only).</p></div>
+            <Switch id="vehicle-auto-km" type="button" aria-describedby="auto-km-help" checked={vehicle.autoKm} onCheckedChange={autoKm=>setVehicle(v=>({...v,autoKm}))} disabled={busy}/>
+          </div>
+          <Button type="submit" disabled={busy} className="w-full h-12 rounded-xl font-semibold text-base">{busy?'Saving…':'Save vehicle'}</Button>
+          {data.vehicle&&<details className="rounded-xl border border-border p-3">
+            <summary className="cursor-pointer text-xs text-muted-foreground font-medium">Manage vehicle</summary>
+            <p className="mt-2 text-xs text-muted-foreground">Deleting removes service history, reminders and included service costs from profit. Trip logs are kept.</p>
+            <Button type="button" variant="ghost" className="w-full mt-2 h-11 text-destructive justify-start" disabled={busy} onClick={()=>{if(window.confirm('Delete this vehicle and all maintenance records and reminders? Trip logs stay unchanged; service costs are removed from profit.'))void submit(()=>change(()=>emptyMaintenance()),'Vehicle and maintenance history deleted.');}}><Trash2 className="w-4 h-4 mr-2"/> Delete vehicle &amp; history</Button>
+          </details>}
         </form>}
         {mode==='record'&&<form onSubmit={saveRecord} className="space-y-4">
           <fieldset className="space-y-2"><legend className="text-sm font-medium">Jobs completed (select all)</legend>
@@ -273,7 +301,7 @@ export default function MaintenancePage() {
             })}
             {TASKS.some(([task])=>!CORE_TASKS.includes(task)&&!data.intervals[task].km&&!data.intervals[task].days)&&<Button type="button" variant="outline" className="w-full h-11 rounded-xl justify-between" onClick={()=>setShowOtherReminders(v=>!v)}>{showOtherReminders?'Show fewer services':'More services'}<ChevronDown className={'w-4 h-4 '+(showOtherReminders?'rotate-180':'')}/></Button>}
           </div>
-          <p className="text-xs leading-relaxed text-muted-foreground">Use limits from your own bike's service schedule. Turn a reminder off without deleting your service records.</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">Use limits from your own vehicle's service schedule. Turn a reminder off without deleting your service records.</p>
         </div>}
         {mode==='interval'&&intervalEditing&&<form onSubmit={saveInterval} className="space-y-4">
           <Button type="button" variant="ghost" className="h-10 -ml-2" onClick={()=>{setIntervalEditing(false);setMessage('');}} disabled={busy}><ArrowLeft className="mr-1 h-4 w-4"/> All reminders</Button>
