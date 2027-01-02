@@ -1,6 +1,8 @@
 
 "use client";
 
+import { useMaintenance } from "@/hooks/use-maintenance";
+import { maintenanceExpense } from "@/lib/maintenance";
 import { useTracker } from "@/hooks/use-tracker";
 import { BottomNav } from "@/components/layout/bottom-nav";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -14,17 +16,21 @@ import { Loader2 } from "lucide-react";
 export default function AnalyticsPage() {
   const { entries, loading } = useTracker();
 
-  const chartData = [...entries].reverse().map(e => ({
-    name: format(parseISO(e.date), 'dd/MM'),
-    earnings: e.earnings + e.tips + (e.incentive || 0),
-    profit: e.netProfit,
-    expenses: e.fuelCost + e.manualExpenses,
-    fuel: e.fuelCost,
-    manual: e.manualExpenses
-  }));
+  const maintenance = useMaintenance();
+  const records = maintenance.data.records;
+  const cost = maintenanceExpense(records);
+  const chartDates = Array.from(new Set([...entries.map(e=>e.date), ...records.filter(r=>r.includeInProfit === true).map(r=>r.date)])).sort();
+  const chartData = chartDates.map(date => {
+    const daily = entries.filter(e=>e.date === date);
+    const service = maintenanceExpense(records,date,date);
+    const fuel = daily.reduce((n,e)=>n+(e.fuelCost || 0),0);
+    const manual = daily.reduce((n,e)=>n+(e.manualExpenses || 0),0);
+    return { name: format(parseISO(date), 'dd/MM'), earnings: daily.reduce((n,e)=>n+e.earnings+(e.tips||0)+(e.incentive||0),0),
+      profit: daily.reduce((n,e)=>n+e.netProfit,0)-service, expenses:fuel+manual+service, fuel, manual, service };
+  });
 
-  const totalEarnings = entries.reduce((a, b) => a + b.earnings + b.tips + (e.incentive || 0), 0);
-  const totalProfit = entries.reduce((a, b) => a + b.netProfit, 0);
+  const totalEarnings = entries.reduce((a, b) => a + b.earnings + (b.tips || 0) + (b.incentive || 0), 0);
+  const totalProfit = entries.reduce((a, b) => a + b.netProfit, 0) - cost;
   const totalKm = Math.max(entries.reduce((a, b) => a + b.distance, 0), 1);
   const totalHours = Math.max(entries.reduce((a, b) => a + b.onlineHours, 0), 1);
   const totalOrders = Math.max(entries.reduce((a, b) => a + b.orders, 0), 1);
@@ -36,7 +42,7 @@ export default function AnalyticsPage() {
     profitMargin: totalEarnings > 0 ? ((totalProfit / totalEarnings) * 100).toFixed(1) : "0"
   };
 
-  if (loading) {
+  if (loading || maintenance.loading) {
     return (
       <div className="h-[100dvh] flex flex-col items-center justify-center space-y-4">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -58,6 +64,8 @@ export default function AnalyticsPage() {
         </div>
       </header>
 
+      {maintenance.error && <p className="text-xs text-destructive">Maintenance costs unavailable; profit may be incomplete.</p>}
+      <p className="text-sm text-muted-foreground">Additional maintenance deducted: ₹{cost.toFixed(2)}. Bills already included in trip expenses are excluded.</p>
       {/* Hero Total Profit Highlight */}
       <Card className="glass border-none rounded-[2.5rem] overflow-hidden bg-secondary text-secondary-foreground shadow-2xl relative min-h-[200px] flex items-center group transition-transform active:scale-95 cursor-pointer">
         <div className="absolute inset-0 bg-gradient-to-br from-white/10 to-transparent opacity-30" />
@@ -154,7 +162,8 @@ export default function AnalyticsPage() {
         <CardContent className="h-[260px] w-full pt-4 px-2">
           <ChartContainer config={{ 
             fuel: { label: "Fuel Cost", color: "hsl(var(--primary))" },
-            manual: { label: "Manual Expenses", color: "hsl(var(--destructive))" }
+            manual: { label: "Manual Expenses", color: "hsl(var(--destructive))" },
+            service: { label: "Maintenance", color: "hsl(var(--secondary))" }
           }}>
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
@@ -164,6 +173,7 @@ export default function AnalyticsPage() {
                 <ChartTooltip content={<ChartTooltipContent />} />
                 <Bar dataKey="fuel" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} barSize={16} />
                 <Bar dataKey="manual" fill="hsl(var(--destructive))" radius={[4, 4, 0, 0]} barSize={16} />
+                <Bar dataKey="service" fill="hsl(var(--secondary))" radius={[4, 4, 0, 0]} barSize={16} />
               </BarChart>
             </ResponsiveContainer>
           </ChartContainer>
