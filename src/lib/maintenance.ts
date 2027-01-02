@@ -1,7 +1,7 @@
 export const TASKS = [
   ['oil', 'Engine oil'], ['service', 'Full service'], ['chain', 'Chain clean / lube'],
   ['tyres', 'Tyres'], ['puncture', 'Puncture'], ['brakes', 'Brakes'], ['airFilter', 'Air filter replacement'], ['sparkPlug', 'Spark plug replacement'],
-  ['forkOil', 'Fork oil replacement'], ['battery', 'Battery'], ['insurance', 'Insurance'],
+  ['oilFilter', 'Oil filter / strainer service'], ['forkOil', 'Fork oil replacement'], ['battery', 'Battery'], ['insurance', 'Insurance'],
   ['puc', 'PUC'], ['other', 'Other'],
 ] as const;
 export type Task = typeof TASKS[number][0];
@@ -10,7 +10,7 @@ export type Vehicle = { name: string; odometer: number; readingDate: string; aut
 export type MaintenanceRecord = {
   key: string; task: Task; tasks?: Task[]; date: string; odometer: number; cost: number; notes: string; includeInProfit?: boolean; odometerEstimated?: boolean;
 };
-export type Maintenance = { vehicle: Vehicle | null; intervals: Record<Task, Interval>; records: MaintenanceRecord[] };
+export type Maintenance = { vehicle: Vehicle | null; intervals: Record<Task, Interval>; records: MaintenanceRecord[]; disabledAutoReminders?: Task[] };
 export type TripDistance = { date: string; distance: number | string };
 
 export function todayLocal(now = new Date()): string {
@@ -27,7 +27,7 @@ export function daysBetween(from: string, to: string): number {
 export function emptyMaintenance(): Maintenance {
   const intervals = Object.fromEntries(TASKS.map(([task]) => [task, { km: 0, days: 0 }])) as Record<Task, Interval>;
   // No manufacturer defaults: riders choose their own maintenance limits.
-  return { vehicle: null, intervals, records: [] };
+  return { vehicle: null, intervals, records: [], disabledAutoReminders: [] };
 }
 // Delivery logs are daily totals. Accept ISO date/time strings from older imports
 // as their written calendar date, and only finite positive numeric distances.
@@ -183,4 +183,42 @@ export function smartServicePlan(items: MaintenanceDue[]) {
   const similarTargets = kmGap!==null ? kmGap>=0 && kmGap<=2000 : dateGap!==null && dateGap>=0 && dateGap<=14;
   if (!bothNear && !similarTargets) return null;
   return {oil, service};
+}
+
+// Editable starting points for typical commuter-bike upkeep. These aren't a
+// manufacturer preset or replacement instructions. Only offered for completed
+// jobs; the rider can change them to match their manual and riding conditions.
+const JOB_SUGGESTIONS: Partial<Record<Task,Interval>> = {
+  oil:{km:4000,days:180}, service:{km:6000,days:180}, chain:{km:2000,days:0},
+  airFilter:{km:18000,days:0}, sparkPlug:{km:12000,days:0},
+  forkOil:{km:30000,days:730},
+};
+export type RecordIntervalDraft = Partial<Record<Task,Interval>>;
+const hasInterval = (i:Interval|undefined) => !!i && (i.km>0 || i.days>0);
+export function recordIntervalChoice(data:Maintenance,task:Task,overrides:RecordIntervalDraft={},allowSuggestions=true) {
+  const current=data.intervals[task] ?? {km:0,days:0};
+  if (overrides[task]) return {interval:overrides[task]!,source:'custom' as const};
+  if (hasInterval(current)) return {interval:current,source:'saved' as const};
+  if (allowSuggestions && !data.disabledAutoReminders?.includes(task) && JOB_SUGGESTIONS[task])
+    return {interval:JOB_SUGGESTIONS[task]!,source:'suggested' as const};
+  return {interval:current,source:'off' as const};
+}
+// A single atomic save updates the selected job records and their schedules.
+// Only explicit edits may replace an existing custom rule; unselected jobs are
+// untouched, and a reminder deliberately turned off stays off.
+export function applyRecordIntervals(data:Maintenance,tasks:Task[],overrides:RecordIntervalDraft={},allowSuggestions:boolean|Task[]=true):Maintenance {
+  const intervals={...data.intervals};
+  const disabled=new Set(data.disabledAutoReminders??[]);
+  for(const task of normalizeTasks(tasks)){
+    const choice=recordIntervalChoice(data,task,overrides,typeof allowSuggestions==='boolean'?allowSuggestions:allowSuggestions.includes(task));
+    if(choice.source==='custom'||choice.source==='suggested'){
+      intervals[task]={...choice.interval};
+      if(hasInterval(choice.interval)) disabled.delete(task);
+      else disabled.add(task);
+    }
+  }
+  return {...data,intervals,disabledAutoReminders:[...disabled]};
+}
+export function setReminderInterval(data:Maintenance,task:Task,interval:Interval):Maintenance {
+  return applyRecordIntervals(data,[task],{[task]:interval},false);
 }

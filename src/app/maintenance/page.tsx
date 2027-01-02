@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Wrench, Plus, CalendarDays, Pencil, Trash2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock, Bell, ArrowLeft } from 'lucide-react';
-import { calculateDue, prioritizeServices, serviceJobStatus, smartServicePlan, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
+import { calculateDue, prioritizeServices, serviceJobStatus, smartServicePlan, recordIntervalChoice, applyRecordIntervals, setReminderInterval, addCalendarDays, type RecordIntervalDraft, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
 
 const num = (value: string) => value.trim() === '' ? NaN : Number(value);
 const validNumber = (value: number, max: number) => Number.isFinite(value) && value >= 0 && value <= max;
@@ -50,6 +50,8 @@ export default function MaintenancePage() {
   const dialogTitleRef = useRef<HTMLHeadingElement>(null);
   const [vehicle, setVehicle] = useState({ name: '', odometer: '', readingDate: '', autoKm: true, countReadingDay: true, includedKm: '0' });
   const [record, setRecord] = useState<RecordForm>({ key: '', task: 'oil', tasks: ['oil'], date: '', odometer: '', cost: '', notes: '', includeInProfit: true, odometerEstimated: true });
+  const [recordRules,setRecordRules]=useState<Partial<Record<Task,{km:string;days:string}>>>({});
+  const [editingRecordRule,setEditingRecordRule]=useState<Task|null>(null);
   const [interval, setInterval] = useState({ task: 'oil' as Task, km: '', days: '' });
 
   useEffect(() => { if (!isUserLoading && !user) router.replace('/login'); }, [isUserLoading, user, router]);
@@ -69,7 +71,17 @@ export default function MaintenancePage() {
   const records = [...data.records].sort((a,b) => b.date.localeCompare(a.date) || b.odometer - a.odometer);
   const monthly = records.filter(r => r.date.startsWith(today.slice(0,7))).reduce((s,r) => s + r.cost, 0);
   const fullService = record.tasks.includes('service');
-  const activeRecordReminders = record.tasks.filter(task=>data.intervals[task].km>0||data.intervals[task].days>0).length;
+  const overrides = Object.fromEntries(Object.entries(recordRules).map(([task,rule])=>[task,{km:num(rule.km||'0'),days:num(rule.days||'0')}])) as RecordIntervalDraft;
+  const originalRecord = data.records.find(r=>r.key===record.key);
+  const originalTasks = originalRecord ? recordTasks(originalRecord):[];
+  const ruleChoice = (task:Task)=>recordIntervalChoice(data,task,overrides,!record.key||!originalTasks.includes(task));
+  const activeRecordReminders = record.tasks.filter(task=>{const i=ruleChoice(task).interval;return i.km>0||i.days>0;}).length;
+  const suggestedCount = record.tasks.filter(task=>ruleChoice(task).source==='suggested').length;
+  function editRecordRule(task:Task) {
+    const rule=ruleChoice(task).interval;
+    setRecordRules(r=>({...r,[task]:r[task]??{km:rule.km?String(rule.km):'',days:rule.days?String(rule.days):''}}));
+    setEditingRecordRule(v=>v===task?null:task);
+  }
   const visitMeter = record.odometer.trim() && Number.isFinite(num(record.odometer)) && num(record.odometer)>=0 ? num(record.odometer) : null;
   const visitStatus = (task: Task) => serviceJobStatus(data,task,record.date,visitMeter,record.key);
   const dueJobs = FULL_SERVICE_JOBS.filter(task=>visitStatus(task).status==='due'&&!record.tasks.includes(task));
@@ -83,6 +95,7 @@ export default function MaintenancePage() {
     setMeterDateTouched(false); setIncludedKmTouched(false); setDetails(false); setMessage(''); setMode('vehicle');
   }
   function openRecord(task?: Task, existing?: MaintenanceRecord, previous = false) {
+    setRecordRules({});setEditingRecordRule(null);
     setPast(previous); setDetails(previous || !!existing || !data.vehicle?.autoKm);
     setShowOtherTasks(existing ? recordTasks(existing).some(t=>recordTasks(existing).includes('service') ? t!=='service'&&!FULL_SERVICE_JOBS.includes(t) : !CORE_TASKS.includes(t)) : !!task && !CORE_TASKS.includes(task));
     setRecord(existing ? { ...existing, tasks: recordTasks(existing), odometer: String(existing.odometer), cost: String(existing.cost), includeInProfit: existing.includeInProfit === true, odometerEstimated: existing.odometerEstimated === true } :
@@ -128,12 +141,21 @@ export default function MaintenancePage() {
     if (record.odometerEstimated && record.date !== today && (!record.key || data.records.find(r=>r.key===record.key)?.date !== record.date)) return setMessage('Enter the meter reading for that past date.');
     const tasks = normalizeTasks(record.tasks);
     if (!tasks.length) return setMessage('Select at least one completed service.');
+    for(const task of tasks){
+      const rule=overrides[task];
+      if(rule&&(!validNumber(rule.km,1000000)||!validNumber(rule.days,36500)||!Number.isInteger(rule.km)||!Number.isInteger(rule.days))){
+        setEditingRecordRule(task);
+        return setMessage('Use whole, non-negative numbers for reminder km and days.');
+      }
+    }
     const next: MaintenanceRecord = { ...record, task: tasks.includes('service')?'service':tasks[0], tasks, key: record.key || crypto.randomUUID(), odometer: value, cost, notes: record.notes.trim() };
     void submit(() => change(d => {
       if (!d.vehicle) throw new Error('Add your vehicle first.');
       if (record.key && !d.records.some(r => r.key === record.key)) throw new Error('This record no longer exists.');
       if (!record.key && d.records.length >= 300) throw new Error('Record limit reached.');
-      return { ...d, records: [...d.records.filter(r => r.key !== next.key), next] };
+      const original=d.records.find(r=>r.key===record.key);
+      const allowSuggestions=original?tasks.filter(t=>!recordTasks(original).includes(t)):true;
+      return { ...applyRecordIntervals(d,tasks,overrides,allowSuggestions), records: [...d.records.filter(r => r.key !== next.key), next] };
     }), 'Saved. Next reminder updated.');
   }
   function saveInterval(e: FormEvent) {
@@ -142,7 +164,7 @@ export default function MaintenancePage() {
     if (!validNumber(next.km, 1000000) || !validNumber(next.days, 36500) || !Number.isInteger(next.days) || !Number.isInteger(next.km))
       return setMessage('Use whole, non-negative numbers for km and days.');
     if (!next.km && !next.days) return setMessage('Enter a distance or time limit. To disable an existing reminder, use Turn off reminder.');
-    void submit(() => change(d => ({ ...d, intervals: { ...d.intervals, [interval.task]: next } })), 'Reminder saved.', true);
+    void submit(() => change(d => setReminderInterval(d,interval.task,next)), 'Reminder saved.', true);
   }
   function downloadCalendar(label: string, date: string, task: Task, key: string) {
     const url = URL.createObjectURL(new Blob([calendarEvent(label, date, task + '-' + key)], { type: 'text/calendar;charset=utf-8' }));
@@ -316,7 +338,7 @@ export default function MaintenancePage() {
               <div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold">What was done?</p><p className="text-xs text-muted-foreground mt-0.5">Tick only jobs done this visit.</p></div>
                 <Button type="button" size="sm" variant="outline" disabled={!dueJobs.length} className="h-10 shrink-0 px-2 text-xs rounded-lg" onClick={()=>setRecord(r=>({...r,tasks:normalizeTasks([...r.tasks,...dueJobs])}))}><Plus className="h-3.5 w-3.5 mr-1"/> Select due</Button>
               </div>
-              <div className="space-y-2">{(showOtherTasks?TASKS.map(([id])=>id).filter(id=>id!=='service'):normalizeTasks(['oil','chain',...FULL_SERVICE_JOBS.filter(t=>visitStatus(t).status==='due'||visitStatus(t).status==='soon'),...record.tasks.filter(t=>t!=='service')])).map(id=>{
+              <div className="space-y-2">{(showOtherTasks?TASKS.map(([id])=>id).filter(id=>id!=='service'):normalizeTasks(['oil','chain','airFilter','sparkPlug',...FULL_SERVICE_JOBS.filter(t=>visitStatus(t).status==='due'||visitStatus(t).status==='soon'),...record.tasks.filter(t=>t!=='service')])).map(id=>{
                 const selected=record.tasks.includes(id);
                 const previous=visitStatus(id);
                 const remaining = [previous.kmLeft!==null&&previous.kmLeft>0?km(previous.kmLeft)+' left':'',previous.daysLeft!==null&&previous.daysLeft>0?previous.daysLeft+' days left':''].filter(Boolean).join(' · ');
@@ -347,7 +369,26 @@ export default function MaintenancePage() {
             <Label className="block space-y-1">Notes (optional)<Textarea maxLength={500} value={record.notes} onChange={e=>setRecord({...record,notes:e.target.value})}/></Label>
             {record.key&&<Button type="button" variant="ghost" disabled={busy} className="w-full text-destructive" onClick={()=>{if(window.confirm('Delete this record? The next reminder and included profit cost will recalculate.'))void submit(()=>change(d=>({...d,records:d.records.filter(r=>r.key!==record.key)})),'Record deleted.');}}><Trash2 className="w-4 h-4 mr-2"/> Delete record</Button>}
           </div>}
-          <div className="rounded-xl bg-muted/40 p-3 flex items-start gap-2 text-xs"><Bell className="h-4 w-4 mt-0.5 shrink-0 text-primary"/><div><p className="font-semibold">{activeRecordReminders} active {activeRecordReminders===1?'reminder':'reminders'} will reset</p><p className="mt-1 text-muted-foreground">One bill only. Selected jobs without a reminder are still saved to history.</p></div></div>
+          {!!record.tasks.length&&<section aria-label="Next reminders" className="rounded-2xl border border-primary/25 bg-card overflow-hidden">
+            <div className="p-3 flex items-start gap-2 bg-primary/5"><Bell className="h-5 w-5 mt-0.5 shrink-0 text-primary"/><div className="min-w-0 flex-1"><p className="font-bold text-sm">Next reminders</p><p className="mt-0.5 text-xs text-muted-foreground">{activeRecordReminders} to update{suggestedCount>0?' · '+suggestedCount+' new suggestions':''}. Edit any limit below.</p></div></div>
+            <div className="divide-y divide-border">{record.tasks.map(task=>{
+              const {interval:rule,source}=ruleChoice(task);
+              const active=rule.km>0||rule.days>0;
+              const valid=validNumber(rule.km,1000000)&&validNumber(rule.days,36500)&&Number.isInteger(rule.km)&&Number.isInteger(rule.days);
+              const targets=[visitMeter!==null&&rule.km>0?'At '+km(visitMeter+rule.km):'',/^\d{4}-\d{2}-\d{2}$/.test(record.date)&&Number.isFinite(Date.parse(record.date+'T00:00:00Z'))&&valid&&rule.days>0?'By '+niceDate(addCalendarDays(record.date,rule.days)):''].filter(Boolean).join(' · ');
+              return <div key={task} className="p-3 space-y-2">
+                <div className="flex justify-between items-start gap-2"><div className="min-w-0"><p className="text-sm font-semibold leading-snug">{taskName(task)}</p>
+                  <p className="text-xs text-muted-foreground mt-1">{active&&valid?'Every '+[rule.km>0?km(rule.km):'',rule.days>0?rule.days+' days':''].filter(Boolean).join(' or '):!valid?'Check your limits':'No reminder set'}{source==='suggested'&&<span className="ml-1 text-primary font-semibold">· Suggested</span>}</p>
+                  {active&&valid&&targets&&<p className="text-xs text-muted-foreground mt-0.5">{targets}</p>}
+                </div><Button type="button" variant="outline" size="sm" aria-label={'Edit next '+taskName(task)+' reminder'} onClick={()=>editRecordRule(task)} className="h-10 shrink-0 rounded-lg px-2">{editingRecordRule===task?'Done':active?'Edit':'Set'}</Button></div>
+                {editingRecordRule===task&&recordRules[task]&&<div className="rounded-xl border bg-muted/30 p-2 space-y-2">
+                  <div className="grid grid-cols-2 gap-2"><Label className="text-xs space-y-1"><span>Every (km)</span><Input aria-label={taskName(task)+' reminder km'} type="number" inputMode="numeric" min="0" max="1000000" step="1" placeholder="Off" className="h-11 w-full min-w-0" value={recordRules[task]!.km} onChange={e=>setRecordRules(r=>({...r,[task]:{...r[task]!,km:e.target.value}}))}/></Label><Label className="text-xs space-y-1"><span>Every (days)</span><Input aria-label={taskName(task)+' reminder days'} type="number" inputMode="numeric" min="0" max="36500" step="1" placeholder="Off" className="h-11 w-full min-w-0" value={recordRules[task]!.days} onChange={e=>setRecordRules(r=>({...r,[task]:{...r[task]!,days:e.target.value}}))}/></Label></div>
+                  <Button type="button" variant="ghost" className="h-10 text-xs text-muted-foreground w-full" onClick={()=>{setRecordRules(r=>({...r,[task]:{km:'',days:''}}));setEditingRecordRule(null);}}>Keep reminder off</Button>
+                </div>}
+              </div>;
+            })}</div>
+            <p className="border-t p-3 text-xs leading-relaxed text-muted-foreground">Suggested limits are editable examples for commuter bikes, not a universal service schedule. Confirm your vehicle manual and riding conditions. Tyres, brakes and battery depend on condition. Only selected completed jobs change reminders.</p>
+          </section>}
           <Button type="submit" disabled={busy} className="w-full h-12 rounded-xl text-base font-semibold text-slate-950">{busy?'Saving…':record.key?'Save changes':'Save service'}</Button>
         </form>}
         {mode==='interval'&&!intervalEditing&&<div className="space-y-4">
@@ -380,7 +421,7 @@ export default function MaintenancePage() {
           <div className="rounded-xl border p-3 space-y-2"><Label className="flex items-center gap-2" htmlFor="reminder-days"><CalendarDays className="w-4 h-4 text-primary"/> Every (days)</Label><div className="relative"><Input id="reminder-days" className={field+' pr-14 font-semibold'} type="number" inputMode="numeric" min="0" max="36500" step="1" placeholder="Not set" value={interval.days} onChange={e=>setInterval({...interval,days:e.target.value})}/><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">days</span></div></div>
           <div className="flex items-start gap-2 rounded-xl bg-muted/40 p-3 text-xs text-muted-foreground leading-relaxed"><Clock className="mt-0.5 h-4 w-4 shrink-0"/> Use either limit or both. Leave a limit blank to ignore it. When both are set, whichever comes first is due.</div>
           <Button type="submit" className="w-full h-12 rounded-xl font-semibold text-base" disabled={busy}>{busy?'Saving…':'Save reminder'}</Button>
-          {!!(data.intervals[interval.task].km||data.intervals[interval.task].days)&&<Button type="button" variant="ghost" className="w-full h-11 rounded-xl text-destructive" disabled={busy} onClick={()=>{void submit(()=>change(d=>({...d,intervals:{...d.intervals,[interval.task]:{km:0,days:0}}})),'Reminder turned off. Service history kept.',true);}}>Turn off reminder</Button>}
+          {!!(data.intervals[interval.task].km||data.intervals[interval.task].days)&&<Button type="button" variant="ghost" className="w-full h-11 rounded-xl text-destructive" disabled={busy} onClick={()=>{void submit(()=>change(d=>setReminderInterval(d,interval.task,{km:0,days:0})),'Reminder turned off. Service history kept.',true);}}>Turn off reminder</Button>}
         </form>}
       </DialogContent>
     </Dialog>

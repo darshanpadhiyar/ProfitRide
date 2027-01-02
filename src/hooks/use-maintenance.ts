@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useFirestore, useUser } from '@/firebase';
 import { doc, onSnapshot, runTransaction, serverTimestamp } from 'firebase/firestore';
-import { emptyMaintenance, type Maintenance } from '@/lib/maintenance';
+import { emptyMaintenance, normalizeTasks, type Maintenance } from '@/lib/maintenance';
 
 export function useMaintenance() {
   const { user, isUserLoading } = useUser();
@@ -22,6 +22,7 @@ export function useMaintenance() {
         vehicle: raw.vehicle ?? null,
         intervals: { ...defaults.intervals, ...raw.intervals },
         records: Array.isArray(raw.records) ? raw.records : [],
+        disabledAutoReminders: Array.isArray(raw.disabledAutoReminders) ? normalizeTasks(raw.disabledAutoReminders) : [],
       } : defaults, error: null });
     }, () => setSnapshot({ uid, data: emptyMaintenance(), error: 'Could not load maintenance data. Check your connection and try again.' }));
   }, [ref, uid]);
@@ -36,6 +37,7 @@ export function useMaintenance() {
         vehicle: raw.vehicle ?? null,
         intervals: { ...defaults.intervals, ...raw.intervals },
         records: Array.isArray(raw.records) ? raw.records : [],
+        disabledAutoReminders: Array.isArray(raw.disabledAutoReminders) ? normalizeTasks(raw.disabledAutoReminders) : [],
       } : defaults;
       const next = update(current);
       tx.set(ref, { ...next, id: uid, updatedAt: serverTimestamp() });

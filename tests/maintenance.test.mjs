@@ -190,3 +190,44 @@ test('visit checklist respects actual date, actual meter, unknown and disabled r
   assert.equal(serviceJobStatus({...data,intervals:{...data.intervals,oil:{km:0,days:0}}},'oil','2027-01-04',1500).status,'untracked');
   assert.equal(serviceJobStatus({...data,intervals:{...data.intervals,oil:{km:4000,days:2}}},'oil','2027-01-04',1500).status,'due');
 });
+
+test('first completed full service configures only selected suggested jobs; saved custom intervals win',async()=>{
+  const {recordIntervalChoice,applyRecordIntervals}=await import('../src/lib/maintenance.ts');
+  const d=emptyMaintenance();
+  d.vehicle={...vehicle,odometer:35000,readingDate:today,autoKm:false};
+  d.intervals.oil={km:3200,days:90};
+  const selected=['service','oil','chain','airFilter','sparkPlug','tyres','oilFilter'];
+  assert.equal(recordIntervalChoice(d,'chain').source,'suggested');
+  const configured=applyRecordIntervals(d,selected);
+  assert.deepEqual(configured.intervals.oil,{km:3200,days:90});
+  assert.deepEqual(configured.intervals.service,{km:6000,days:180});
+  assert.deepEqual(configured.intervals.chain,{km:2000,days:0});
+  assert.deepEqual(configured.intervals.airFilter,{km:18000,days:0});
+  assert.deepEqual(configured.intervals.sparkPlug,{km:12000,days:0});
+  for(const task of ['tyres','oilFilter','forkOil','brakes','insurance'])assert.deepEqual(configured.intervals[task],{km:0,days:0});
+  assert.equal(d.intervals.chain.km,0,'preview never mutates data');
+  const full={...record,task:'service',tasks:selected,odometer:35000,date:today};
+  const due=calculateDue({...configured,records:[full]},[],today);
+  assert.equal(due.find(i=>i.task==='oil').dueKm,38200);
+  assert.equal(due.find(i=>i.task==='airFilter').dueKm,53000);
+  assert.equal(due.find(i=>i.task==='sparkPlug').dueKm,47000);
+});
+test('editable and disabled reminder rules persist; unselected drafts and edits do not auto-enable',async()=>{
+  const {applyRecordIntervals,setReminderInterval,recordIntervalChoice}=await import('../src/lib/maintenance.ts');
+  const d=emptyMaintenance();
+  const saved=applyRecordIntervals(d,['service','oil','chain'],{oil:{km:3000,days:90},chain:{km:0,days:0},airFilter:{km:1000,days:0}});
+  assert.deepEqual(saved.intervals.oil,{km:3000,days:90});
+  assert.equal(saved.intervals.airFilter.km,0);
+  assert.deepEqual(saved.disabledAutoReminders,['chain']);
+  assert.equal(recordIntervalChoice(saved,'chain').source,'off');
+  assert.equal(applyRecordIntervals(saved,['chain']).intervals.chain.km,0);
+  assert.equal(applyRecordIntervals(saved,['airFilter'],{},false).intervals.airFilter.km,0);
+  const edit=applyRecordIntervals(saved,['service','airFilter','sparkPlug'],{},['airFilter']);
+  assert.equal(edit.intervals.airFilter.km,18000);
+  assert.equal(edit.intervals.sparkPlug.km,0);
+  const reenabled=setReminderInterval(saved,'chain',{km:800,days:7});
+  assert.equal(reenabled.disabledAutoReminders.includes('chain'),false);
+  assert.deepEqual(recordIntervalChoice(reenabled,'chain').interval,{km:800,days:7});
+  const disabled=setReminderInterval(reenabled,'chain',{km:0,days:0});
+  assert.equal(recordIntervalChoice(disabled,'chain').source,'off');
+});
