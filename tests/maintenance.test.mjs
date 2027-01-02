@@ -64,3 +64,38 @@ test('quick service defaults to today and labelled estimated km, while history s
   assert.deepEqual(quickRecordDefaults(vehicle,trips,today,true),{date:'',odometer:'',odometerEstimated:false,includeInProfit:false});
   assert.equal(quickRecordDefaults({...vehicle,autoKm:false},trips,today).odometer,'');
 });
+
+test('Passion Plus preset preserves history and unrelated custom reminders', async()=>{
+  const {applyPassionPlusPreset,passionPlusPreset}=await import('../src/lib/maintenance.ts');
+  const d=emptyMaintenance(); d.vehicle=vehicle; d.records=[record]; d.intervals.tyres={km:12000,days:0};
+  const next=applyPassionPlusPreset(d);
+  assert.deepEqual(next.intervals.oil,{km:4000,days:180});
+  assert.deepEqual(next.intervals.service,{km:6000,days:180});
+  assert.deepEqual(next.intervals.chain,{km:2000,days:0});
+  assert.deepEqual(next.intervals.airFilter,{km:18000,days:0});
+  assert.deepEqual(next.intervals.sparkPlug,{km:12000,days:0});
+  assert.deepEqual(next.intervals.forkOil,{km:30000,days:730});
+  assert.deepEqual(next.intervals.tyres,{km:12000,days:0});
+  assert.equal(next.records[0],record);
+  assert.equal(next.vehicle,vehicle);
+  assert.equal(Object.keys(passionPlusPreset()).length,6);
+});
+test('combined bill resets all selected services once, edits and deletes restore previous reminders', async()=>{
+  const {recordTasks,maintenanceExpense,applyPassionPlusPreset}=await import('../src/lib/maintenance.ts');
+  const old={...record,key:'old',task:'service',odometer:30000};
+  const combined={...record,key:'multi',task:'service',tasks:['service','oil','chain','oil'],date:today,odometer:34800,cost:900,includeInProfit:true};
+  assert.deepEqual(recordTasks(combined),['service','oil','chain']);
+  assert.deepEqual(recordTasks(old),['service']);
+  const d=applyPassionPlusPreset({...emptyMaintenance(),vehicle,records:[old,record,combined]});
+  const map=(records)=>Object.fromEntries(calculateDue({...d,records},trips,today).map(x=>[x.task,x]));
+  assert.equal(map(d.records).service.dueKm,40800);
+  assert.equal(map(d.records).oil.dueKm,38800);
+  assert.equal(map(d.records).chain.dueKm,36800);
+  assert.equal(maintenanceExpense(d.records),900);
+  const edited={...combined,tasks:['service','oil'],cost:800};
+  assert.equal(map([old,record,edited]).chain.status,'missing');
+  assert.equal(maintenanceExpense([old,record,edited]),800);
+  assert.equal(map([old,record]).oil.dueKm,34800);
+  assert.equal(map([old,record]).service.dueKm,36000);
+  assert.equal(maintenanceExpense([old,record]),0);
+});

@@ -17,3 +17,8 @@ Run `node --test tests/maintenance.test.mjs` with Node 22+ (native TypeScript su
 
 ## Quick entry
 The normal flow is Add service (or Done), choose the service, enter cost, Save. Date defaults to today and km defaults to the current estimate, which is explicitly labelled and stored as estimated until corrected in Edit. For older history, use Set last and enter the actual known date and meter. Advance settings, notes, calendar exports and delete controls remain available without cluttering the normal entry.
+
+## Passion Plus delivery preset and combined bills
+New bike setup offers Hero Passion Plus by default, with editable oil 4,000 km/180 days (conservative delivery choice, not Hero's standard 6,000 km oil interval), full service 6,000 km/180 days, chain workshop inspection/clean/lube/adjustment 2,000 km (lubricate sooner as required), air filter replacement 18,000 km (earlier in dust), spark plug replacement 12,000 km, fork oil replacement 30,000 km/730 days. Check exact model-year manual. Source: Hero June 2026 owner manual pp. 45–47 (PDF pages 48–50). https://www.heromotocorp.com/content/dam/hero-aem-website/in/service-owner-manual/Passion_June_2026.pdf#page=48
+Existing riders can apply the preset in reminder settings; this replaces only those six intervals and retains all service history. No unverified historic service dates/odometer values are populated. Other items (punctures, tyres, brakes, battery) can be logged as needed. Extra non-urgent reminders are collapsed.
+Select all completed jobs in Add service. A combined record stores one cost and multiple tasks, so the cost is deducted once and every selected task's reminder recalculates. Editing/removing the record changes all its associated reminders; legacy one-task records remain valid.

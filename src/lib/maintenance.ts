@@ -1,14 +1,14 @@
 export const TASKS = [
   ['oil', 'Engine oil'], ['service', 'Full service'], ['chain', 'Chain clean / lube'],
-  ['tyres', 'Tyres'], ['brakes', 'Brakes'], ['airFilter', 'Air filter'],
-  ['forkOil', 'Fork oil'], ['battery', 'Battery'], ['insurance', 'Insurance'],
+  ['tyres', 'Tyres'], ['puncture', 'Puncture'], ['brakes', 'Brakes'], ['airFilter', 'Air filter replacement'], ['sparkPlug', 'Spark plug replacement'],
+  ['forkOil', 'Fork oil replacement'], ['battery', 'Battery'], ['insurance', 'Insurance'],
   ['puc', 'PUC'], ['other', 'Other'],
 ] as const;
 export type Task = typeof TASKS[number][0];
 export type Interval = { km: number; days: number };
 export type Vehicle = { name: string; odometer: number; readingDate: string; autoKm: boolean };
 export type MaintenanceRecord = {
-  key: string; task: Task; date: string; odometer: number; cost: number; notes: string; includeInProfit?: boolean; odometerEstimated?: boolean;
+  key: string; task: Task; tasks?: Task[]; date: string; odometer: number; cost: number; notes: string; includeInProfit?: boolean; odometerEstimated?: boolean;
 };
 export type Maintenance = { vehicle: Vehicle | null; intervals: Record<Task, Interval>; records: MaintenanceRecord[] };
 export type TripDistance = { date: string; distance: number };
@@ -50,7 +50,7 @@ export function calculateDue(data: Maintenance, trips: TripDistance[], today: st
   return TASKS.flatMap<MaintenanceDue>(([task, label]) => {
     const interval = data.intervals[task];
     if (!interval || (!interval.km && !interval.days)) return [];
-    const last = data.records.filter(r => r.task === task && r.date <= today)
+    const last = data.records.filter(r => recordTasks(r).includes(task) && r.date <= today)
       .sort((a, b) => b.date.localeCompare(a.date) || b.odometer - a.odometer)[0];
     if (!last) return [{ task, label, last: null, dueKm: null, dueDate: null, kmLeft: null, daysLeft: null, status: 'missing' as const, progress: 0, estimatedKmDate: null }];
     const dueKm = interval.km > 0 ? last.odometer + interval.km : null;
@@ -108,4 +108,29 @@ export function quickRecordDefaults(vehicle: Vehicle | null, trips: TripDistance
     odometerEstimated: canEstimate,
     includeInProfit: !previous,
   };
+}
+
+export const CORE_TASKS: Task[] = ['oil','service','chain'];
+export const PASSION_PLUS_MANUAL = 'https://www.heromotocorp.com/content/dam/hero-aem-website/in/service-owner-manual/Passion_June_2026.pdf#page=48';
+
+// Paid-service limits for Passion Plus; oil 4000 km is the rider's
+// conservative heavy-delivery choice instead of the normal 6000 km.
+export function passionPlusPreset(): Partial<Record<Task, Interval>> {
+  return {
+    oil: {km:4000,days:180}, service: {km:6000,days:180},
+    chain: {km:2000,days:0}, airFilter: {km:18000,days:0},
+    sparkPlug: {km:12000,days:0}, forkOil: {km:30000,days:730},
+  };
+}
+export function applyPassionPlusPreset(data: Maintenance): Maintenance {
+  return {...data,intervals:{...data.intervals,...passionPlusPreset()}};
+}
+export function normalizeTasks(tasks: Task[]): Task[] {
+  return [...new Set(tasks)].filter(task=>TASKS.some(([id])=>id===task));
+}
+// Existing single-service records remain valid. Combined records are one bill
+// with multiple tasks; each task's reminder uses the same service date and km.
+export function recordTasks(record: Pick<MaintenanceRecord,'task'|'tasks'>): Task[] {
+  const selected = normalizeTasks(Array.isArray(record.tasks) ? record.tasks : []);
+  return selected.length ? selected : normalizeTasks([record.task]);
 }
