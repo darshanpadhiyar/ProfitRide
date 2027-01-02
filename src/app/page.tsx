@@ -3,6 +3,8 @@
 
 import { useState, useMemo, useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { useMaintenance } from "@/hooks/use-maintenance";
+import { maintenanceExpense } from "@/lib/maintenance";
 import { useTracker } from "@/hooks/use-tracker";
 import { useUser } from "@/firebase";
 import { MaintenanceSummary } from "@/components/layout/maintenance-summary";
@@ -43,6 +45,8 @@ export default function Dashboard() {
   const { user, isUserLoading } = useUser();
   const router = useRouter();
   const { entries, settings, loading } = useTracker();
+  const maintenance = useMaintenance();
+  const records = maintenance.data.records;
   const [period, setPeriod] = useState("day");
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(new Date());
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -71,8 +75,8 @@ export default function Dashboard() {
       monthEnd: new Date()
     };
 
-    const calculateStats = (filteredEntries: any[]) => {
-      return filteredEntries.reduce((acc, curr) => {
+    const calculateStats = (filteredEntries: any[], from: Date, to: Date = from) => {
+      const summary = filteredEntries.reduce((acc, curr) => {
         const grossEarnings = curr.earnings + (curr.tips || 0) + (curr.incentive || 0);
         const hasOnlineTime = Number.isFinite(curr.onlineHours) && curr.onlineHours > 0;
 
@@ -90,6 +94,8 @@ export default function Dashboard() {
           profit: acc.profit + curr.netProfit
         };
       }, { earnings: 0, tips: 0, incentive: 0, orders: 0, distance: 0, hours: 0, hourlyEarnings: 0, hourlyHours: 0, fuel: 0, expenses: 0, profit: 0 });
+      const cost = maintenanceExpense(records, format(from, "yyyy-MM-dd"), format(to, "yyyy-MM-dd"));
+      return { ...summary, expenses: summary.expenses + cost, profit: summary.profit - cost, maintenanceCost: cost };
     };
 
     const referenceDate = selectedDate;
@@ -118,14 +124,14 @@ export default function Dashboard() {
     }), { earnings: 0, profit: 0, orders: 0, expenses: 0 });
 
     return {
-      day: calculateStats(entries.filter(e => e.date === selectedDateStr)),
-      yesterday: calculateStats(entries.filter(e => e.date === format(dayBefore, 'yyyy-MM-dd'))),
+      day: calculateStats(entries.filter(e => e.date === selectedDateStr), referenceDate),
+      yesterday: calculateStats(entries.filter(e => e.date === format(dayBefore, 'yyyy-MM-dd')), dayBefore),
       week: calculateStats(entries.filter(e => {
         const d = parseISO(e.date);
         return isWithinInterval(d, { start: weekStart, end: weekEnd });
-      })),
-      month: calculateStats(monthEntries),
-      lifetime: { ...lifetime, days: sortedDates.length },
+      }), weekStart, weekEnd),
+      month: calculateStats(monthEntries, monthStart, monthEnd),
+      lifetime: { ...lifetime, profit: lifetime.profit - maintenanceExpense(records), expenses: lifetime.expenses + maintenanceExpense(records), days: sortedDates.length },
       daysThisMonth,
       isPresent,
       totalDays: sortedDates.length,
@@ -134,7 +140,7 @@ export default function Dashboard() {
       monthStart,
       monthEnd
     };
-  }, [entries, selectedDate, mounted]);
+  }, [entries, selectedDate, mounted, records]);
 
   const calendarModifiers = useMemo(() => {
     if (!mounted || !selectedDate) return {};
@@ -158,7 +164,7 @@ export default function Dashboard() {
     return modifiers;
   }, [selectedDate, period, entries, mounted]);
 
-  if (!mounted || isUserLoading || loading || !selectedDate) return (
+  if (!mounted || isUserLoading || loading || maintenance.loading || !selectedDate) return (
     <div className="h-[100dvh] flex flex-col items-center justify-center space-y-4">
       <div className="relative">
         <Loader2 className="w-12 h-12 animate-spin text-primary" />
@@ -309,6 +315,7 @@ export default function Dashboard() {
         </CardContent>
       </Card>
 
+      {maintenance.error && <p className="text-xs text-destructive">Maintenance costs unavailable; profit may be incomplete.</p>}
       <MaintenanceSummary entries={entries} />
 
       <Tabs defaultValue="day" onValueChange={setPeriod} className="w-full">
@@ -400,7 +407,7 @@ export default function Dashboard() {
             <StatCard title="Distance" value={`${currentStats.distance.toFixed(1)} km`} icon={MapPin} color="text-emerald-400" bg="bg-emerald-400/10" />
             <StatCard title="Work Time" value={formatHours(currentStats.hours)} icon={Clock} color="text-amber-400" bg="bg-amber-400/10" />
             <StatCard title="Fuel Cost" value={`₹${currentStats.fuel.toFixed(0)}`} icon={Fuel} color="text-orange-400" bg="bg-orange-400/10" />
-            <StatCard title="Expenses" value={`₹${currentStats.expenses.toFixed(0)}`} icon={Receipt} color="text-rose-400" bg="bg-rose-400/10" />
+            <StatCard title="Other + Service Expenses" value={`₹${currentStats.expenses.toFixed(0)}`} icon={Receipt} color="text-rose-400" bg="bg-rose-400/10" />
           </div>
 
           <Card className="bg-primary text-primary-foreground shadow-2xl overflow-hidden relative border-none rounded-[2.5rem] min-h-[160px] flex items-center group cursor-pointer transition-transform active:scale-95">

@@ -32,3 +32,28 @@ test('date threshold takes priority over km; calendar uses date boundaries',()=>
   assert.match(ics,/DTEND;VALUE=DATE:20270110/);
   assert.match(ics,/TRIGGER:-P1D/);
 });
+
+test('rider KM date estimate uses elapsed calendar days and updates on trip edits', async () => {
+  const { averageCalendarKm } = await import('../src/lib/maintenance.ts');
+  const v = { name:'Bike',odometer:31400,readingDate:'2027-01-01',autoKm:true };
+  const logs = [{date:'2027-01-02',distance:200},{date:'2027-01-04',distance:200},{date:'2027-01-05',distance:200}];
+  assert.equal(averageCalendarKm(v,logs,'2027-01-05'),150);
+  assert.equal(averageCalendarKm(v,logs.slice(0,2),'2027-01-05'),0);
+  assert.equal(averageCalendarKm({...v,autoKm:false},logs,'2027-01-05'),0);
+  const data={...emptyMaintenance(),vehicle:v,records:[record]};
+  // 34,800 due - 32,000 current = 2,800 remaining, or 19 days at 150/day.
+  assert.equal(calculateDue(data,logs,'2027-01-05').find(r=>r.task==='oil').estimatedKmDate,'2027-01-24');
+  assert.equal(calculateDue(data,logs.slice(0,2),'2027-01-05').find(r=>r.task==='oil').estimatedKmDate,null);
+});
+test('only explicitly included, in-range service costs are deducted; edits and deletes recalculate', async () => {
+  const { maintenanceExpense } = await import('../src/lib/maintenance.ts');
+  const records=[{...record,date:'2027-01-01',cost:400,includeInProfit:true},
+    {...record,key:'duplicate',date:'2027-01-01',cost:400,includeInProfit:false},
+    {...record,key:'legacy',date:'2027-01-01',cost:700},
+    {...record,key:'later',date:'2027-02-01',cost:200,includeInProfit:true}];
+  assert.equal(maintenanceExpense(records),600);
+  assert.equal(maintenanceExpense(records,'2027-01-01','2027-01-31'),400);
+  assert.equal(maintenanceExpense(records,'2027-01-02','2027-01-31'),0);
+  assert.equal(maintenanceExpense([{...records[0],cost:500}]),500);
+  assert.equal(maintenanceExpense(records.slice(1)),200);
+});

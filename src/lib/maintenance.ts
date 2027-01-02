@@ -8,7 +8,7 @@ export type Task = typeof TASKS[number][0];
 export type Interval = { km: number; days: number };
 export type Vehicle = { name: string; odometer: number; readingDate: string; autoKm: boolean };
 export type MaintenanceRecord = {
-  key: string; task: Task; date: string; odometer: number; cost: number; notes: string;
+  key: string; task: Task; date: string; odometer: number; cost: number; notes: string; includeInProfit?: boolean;
 };
 export type Maintenance = { vehicle: Vehicle | null; intervals: Record<Task, Interval>; records: MaintenanceRecord[] };
 export type TripDistance = { date: string; distance: number };
@@ -29,6 +29,7 @@ export function emptyMaintenance(): Maintenance {
   // Editable starting suggestions, not manufacturer specifications.
   intervals.oil = { km: 4000, days: 0 };
   intervals.service = { km: 6000, days: 180 };
+  intervals.chain = { km: 2000, days: 0 };
   return { vehicle: null, intervals, records: [] };
 }
 export function currentOdometer(vehicle: Vehicle, trips: TripDistance[], today: string): number {
@@ -40,17 +41,18 @@ export function currentOdometer(vehicle: Vehicle, trips: TripDistance[], today: 
 export type MaintenanceDue = {
   task: Task; label: string; last: MaintenanceRecord | null; dueKm: number | null;
   dueDate: string | null; kmLeft: number | null; daysLeft: number | null;
-  status: 'missing' | 'due' | 'soon' | 'ok'; progress: number;
+  status: 'missing' | 'due' | 'soon' | 'ok'; progress: number; estimatedKmDate: string | null;
 };
 export function calculateDue(data: Maintenance, trips: TripDistance[], today: string): MaintenanceDue[] {
   if (!data.vehicle) return [];
   const odometer = currentOdometer(data.vehicle, trips, today);
+  const dailyKm = averageCalendarKm(data.vehicle, trips, today);
   return TASKS.flatMap<MaintenanceDue>(([task, label]) => {
     const interval = data.intervals[task];
     if (!interval || (!interval.km && !interval.days)) return [];
     const last = data.records.filter(r => r.task === task && r.date <= today)
       .sort((a, b) => b.date.localeCompare(a.date) || b.odometer - a.odometer)[0];
-    if (!last) return [{ task, label, last: null, dueKm: null, dueDate: null, kmLeft: null, daysLeft: null, status: 'missing' as const, progress: 0 }];
+    if (!last) return [{ task, label, last: null, dueKm: null, dueDate: null, kmLeft: null, daysLeft: null, status: 'missing' as const, progress: 0, estimatedKmDate: null }];
     const dueKm = interval.km > 0 ? last.odometer + interval.km : null;
     const dueDate = interval.days > 0 ? addCalendarDays(last.date, interval.days) : null;
     const kmLeft = dueKm === null ? null : dueKm - odometer;
@@ -60,7 +62,8 @@ export function calculateDue(data: Maintenance, trips: TripDistance[], today: st
     const progress = Math.max(0, Math.min(100, Math.max(
       interval.km > 0 ? (odometer - last.odometer) / interval.km * 100 : 0,
       interval.days > 0 ? daysBetween(last.date, today) / interval.days * 100 : 0)));
-    return [{ task, label, last, dueKm, dueDate, kmLeft, daysLeft, status, progress }];
+    const estimatedKmDate = dailyKm > 0 && kmLeft !== null && kmLeft > 0 ? addCalendarDays(today, Math.ceil(kmLeft / dailyKm)) : null;
+    return [{ task, label, last, dueKm, dueDate, kmLeft, daysLeft, status, progress, estimatedKmDate }];
   });
 }
 export function calendarEvent(label: string, dueDate: string, uid: string, now = new Date()): string {
@@ -74,4 +77,23 @@ export function calendarEvent(label: string, dueDate: string, uid: string, now =
     'SUMMARY:' + escape(label + ' due'), 'DESCRIPTION:Check odometer too. Service may be due earlier by distance.',
     'BEGIN:VALARM', 'TRIGGER:-P1D', 'ACTION:DISPLAY', 'DESCRIPTION:Maintenance due tomorrow',
     'END:VALARM', 'END:VEVENT', 'END:VCALENDAR', ''].join('\r\n');
+}
+
+// Estimate calendar-day riding rate using a recent, same-vehicle window,
+// including inactive days. Require three logged riding dates before predicting.
+export function averageCalendarKm(vehicle: Vehicle, trips: TripDistance[], today: string): number {
+  if (!vehicle.autoKm) return 0;
+  const recent = addCalendarDays(today, -30);
+  const start = vehicle.readingDate > recent ? vehicle.readingDate : recent;
+  const valid = trips.filter(t => t.date > start && t.date <= today && Number.isFinite(t.distance) && t.distance > 0);
+  if (new Set(valid.map(t=>t.date)).size < 3) return 0;
+  const elapsed = daysBetween(start,today);
+  return elapsed > 0 ? valid.reduce((n,t)=>n+t.distance,0)/elapsed : 0;
+}
+
+// Legacy preview records were tracked separately; never silently deduct them.
+// New records can opt in; a bill already entered as manual trip expense is excluded.
+export function maintenanceExpense(records: MaintenanceRecord[], from?: string, to?: string): number {
+  return records.reduce((total, r) => total + (r.includeInProfit === true && Number.isFinite(r.cost) && r.cost >= 0 &&
+    (!from || r.date >= from) && (!to || r.date <= to) ? r.cost : 0), 0);
 }
