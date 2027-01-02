@@ -12,7 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Wrench, Plus, CalendarDays, Pencil, Trash2, Settings2, Loader2, ChevronDown, Check } from 'lucide-react';
+import { Wrench, Plus, CalendarDays, Pencil, Trash2, Settings2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock } from 'lucide-react';
 import { calculateDue, calendarEvent, currentOdometer, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, PASSION_PLUS_MANUAL, applyPassionPlusPreset, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
 
 const num = (value: string) => value.trim() === '' ? NaN : Number(value);
@@ -21,8 +21,10 @@ const money = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFraction
 const km = (n: number) => Math.round(n).toLocaleString('en-IN') + ' km';
 const niceDate = (date: string) => date ? new Date(date+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '';
 const taskName = (task: Task) => TASKS.find(([id])=>id===task)?.[1] ?? 'Other';
-const field = 'h-12 w-full min-w-0 rounded-xl bg-muted/40 text-base';
-const selectClass = 'w-full h-12 rounded-xl border bg-background px-3 text-base';
+const field = 'h-12 w-full min-w-0 rounded-xl border-border bg-muted/30 text-base shadow-none focus-visible:ring-primary';
+const selectClass = 'w-full h-12 rounded-xl border border-border bg-background px-3 text-base';
+const taskIcon = (task: Task) => task==='oil'?Droplet:task==='chain'?Link2:task==='service'?Wrench:Gauge;
+const statusStyles = { due: {label:'Due now',badge:'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200',bar:'bg-red-500',value:'text-red-700 dark:text-red-300'}, soon: {label:'Due soon',badge:'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200',bar:'bg-amber-500',value:'text-amber-700 dark:text-amber-300'}, ok: {label:'On track',badge:'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200',bar:'bg-emerald-500',value:'text-foreground'}, missing: {label:'Not set',badge:'bg-muted text-muted-foreground',bar:'bg-muted',value:'text-foreground'} } as const;
 type RecordForm = { key: string; task: Task; tasks: Task[]; date: string; odometer: string; cost: string; notes: string; includeInProfit: boolean; odometerEstimated: boolean };
 
 export default function MaintenancePage() {
@@ -49,6 +51,7 @@ export default function MaintenancePage() {
 
   const odometer = data.vehicle ? currentOdometer(data.vehicle, entries, today) : 0;
   const due = calculateDue(data, entries, today);
+  const urgentCount = due.filter(i=>i.status === 'due').length;
   const extraDue = due.filter(i=> !CORE_TASKS.includes(i.task) && i.status !== 'due' && i.status !== 'soon');
   const visibleDue = showExtraDue ? due : due.filter(i=> CORE_TASKS.includes(i.task) || i.status === 'due' || i.status === 'soon');
   const records = [...data.records].sort((a,b) => b.date.localeCompare(a.date) || b.odometer - a.odometer);
@@ -120,80 +123,108 @@ export default function MaintenancePage() {
 
   if (!user || loading || tripsLoading) return <div className="h-screen grid place-items-center"><Loader2 className="animate-spin text-primary" /></div>;
 
-  return <div className="py-5 pb-32 space-y-4">
-    <header className="flex items-center justify-between">
-      <h1 className="text-3xl font-black tracking-tight">Bike Service</h1>
-      {data.vehicle && <Button variant="ghost" size="icon" aria-label="Reminder settings" onClick={()=>openInterval()} disabled={busy||!!error}><Settings2 className="w-5 h-5"/></Button>}
+  return <div className="py-5 pb-32 space-y-6 md:relative md:left-1/2 md:-translate-x-1/2 md:w-[min(56rem,calc(100vw_-_2rem))]">
+    <header className="flex items-start justify-between gap-3">
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Bike className="h-4 w-4 text-primary" aria-hidden/> MY VEHICLE</div>
+        <h1 className="mt-1 text-3xl sm:text-4xl font-bold tracking-tight">Bike Service</h1>
+      </div>
+      {data.vehicle && <Button variant="outline" size="icon" className="h-11 w-11 shrink-0 rounded-xl bg-card shadow-sm" aria-label="Reminder settings" onClick={()=>openInterval()} disabled={busy||!!error}><Settings2 className="w-5 h-5"/></Button>}
     </header>
-    {error && <p role="alert" className="text-destructive text-sm">{error}</p>}
-    {message && !mode && <p role="status" className="rounded-xl bg-muted p-3 text-sm">{message}</p>}
-    {!data.vehicle ? <Card className="glass rounded-3xl"><CardContent className="p-5 space-y-4">
-      <Wrench className="w-9 h-9 text-primary"/>
-      <h2 className="font-bold text-xl">Set up once</h2>
-      <p className="text-sm text-muted-foreground">Enter your bike's meter reading. Ride logs will update your km automatically.</p>
-      <Button className="w-full h-12" disabled={!!error||busy} onClick={openVehicle}>Set up bike</Button>
+    {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
+    {message && !mode && <p role="status" className="flex items-start gap-2 rounded-xl border bg-card p-3 text-sm"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"/>{message}</p>}
+    {!data.vehicle ? <Card className="rounded-3xl overflow-hidden border-primary/20 bg-card shadow-sm"><CardContent className="p-5 sm:p-6 space-y-4">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Bike className="w-8 h-8"/></div>
+      <div className="space-y-1"><h2 className="font-bold text-xl">Set up your bike once</h2><p className="text-sm text-muted-foreground">Your trip logs update your km. We calculate when maintenance is due.</p></div>
+      <div className="rounded-xl border border-border bg-muted/30 p-3 flex items-center justify-between gap-2"><div><p className="font-semibold">Hero Passion Plus</p><p className="text-xs text-muted-foreground">Delivery service preset ready</p></div><Check className="h-5 w-5 text-emerald-500 shrink-0"/></div>
+      <Button className="w-full h-12 rounded-xl text-base font-semibold" disabled={!!error||busy} onClick={openVehicle}>Set up bike <ChevronRight className="w-5 h-5 ml-1"/></Button>
     </CardContent></Card> : <>
-      <Card className="rounded-3xl bg-gradient-to-br from-primary to-primary/70 text-primary-foreground border-none">
-        <CardContent className="p-5">
-          <div className="flex justify-between items-center gap-2"><p className="font-bold truncate">{data.vehicle.name}</p><Button size="sm" variant="secondary" onClick={openVehicle} disabled={busy||!!error}>Edit meter</Button></div>
-          <div className="mt-3 text-4xl font-black tracking-tight">{data.vehicle.autoKm ? '≈ ' : ''}{km(odometer)}</div>
-          <p className="text-xs opacity-90">{data.vehicle.autoKm ? 'Estimated from trip logs' : 'Last saved meter · '+niceDate(data.vehicle.readingDate)}</p>
-          <div className="mt-4 pt-3 border-t border-white/20 flex justify-between items-center"><span className="text-sm">Service cost this month</span><strong className="text-lg">{money(monthly)}</strong></div>
-        </CardContent>
-      </Card>
-      <Button className="w-full h-12 text-base rounded-xl" disabled={busy||!!error} onClick={()=>openRecord()}><Plus className="w-5 h-5 mr-2"/> Add service</Button>
-      <section className="space-y-2">
-        <h2 className="font-bold text-lg">Next service</h2>
-        {due.length===0 && <p className="text-sm text-muted-foreground">No reminders. Add one in settings.</p>}
+      <section className="space-y-3">
+        <Card className="relative overflow-hidden rounded-[1.5rem] border border-sky-500/20 bg-gradient-to-br from-[#102e49] via-[#10283d] to-[#091c2d] text-white shadow-lg">
+          <Gauge className="absolute -right-7 -bottom-14 h-44 w-44 text-sky-300/10 pointer-events-none" aria-hidden/>
+          <CardContent className="relative p-4 sm:p-6 md:grid md:grid-cols-2 md:gap-x-6">
+            <div className="flex items-start justify-between gap-3 md:col-span-2">
+              <div className="flex min-w-0 items-center gap-2.5"><div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10"><Bike className="h-5 w-5 text-sky-200"/></div><div className="min-w-0"><p className="font-semibold text-sm break-words [overflow-wrap:anywhere]">{data.vehicle.name}</p><p className="text-xs text-sky-100/80">{data.vehicle.autoKm?'Auto KM on':'Manual meter'}</p></div></div>
+              <Button variant="outline" size="sm" aria-label="Edit meter" className="h-11 w-11 min-[390px]:w-auto shrink-0 rounded-xl border-white/20 bg-white/10 p-0 min-[390px]:px-3 text-white hover:bg-white/20 hover:text-white" onClick={openVehicle} disabled={busy||!!error}><Pencil className="w-4 h-4 min-[390px]:mr-1.5"/><span className="hidden min-[390px]:inline">Edit meter</span></Button>
+            </div>
+            <div className="mt-6">
+              <p className="text-xs font-medium tracking-wide text-sky-100/80">{data.vehicle.autoKm?'Estimated odometer':'Last saved odometer'}</p>
+              <div className="flex flex-wrap items-baseline gap-x-2"><span className="text-[clamp(1.85rem,8vw,2.75rem)] font-bold tabular-nums tracking-tight leading-tight">{data.vehicle.autoKm?'≈ ':''}{Math.round(odometer).toLocaleString('en-IN')}</span><span className="text-sm font-medium text-sky-100/80">km</span></div>
+              <p className="mt-1 text-xs text-sky-100/80">{data.vehicle.autoKm?'Updated from trip logs':'Reading · '+niceDate(data.vehicle.readingDate)}</p>
+            </div>
+            <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/15 pt-3 md:mt-6 md:flex-col md:items-start md:justify-center md:border-t-0 md:border-l md:pl-6 md:pt-0">
+              <span className="flex items-center gap-2 text-sm text-sky-100/90"><Wallet className="h-4 w-4 shrink-0"/> Service cost this month</span>
+              <strong className="text-lg md:text-3xl font-semibold tabular-nums">{money(monthly)}</strong>
+            </div>
+          </CardContent>
+        </Card>
+        <Button className="w-full h-12 text-base rounded-xl font-semibold text-slate-950 shadow-md shadow-primary/20" disabled={busy||!!error} onClick={()=>openRecord()}><Plus className="w-5 h-5 mr-2"/> Add service</Button>
+      </section>
+      <section className="space-y-3" aria-labelledby="next-service-title">
+        <div className="flex items-center justify-between gap-2"><h2 id="next-service-title" className="font-bold text-lg">Next service</h2>{urgentCount>0?<span className="inline-flex items-center gap-1 rounded-full bg-red-100 dark:bg-red-500/20 px-2.5 py-1 text-xs font-semibold text-red-800 dark:text-red-200"><CircleAlert className="h-3.5 w-3.5"/>{urgentCount} due now</span>:<span className="text-xs text-muted-foreground">Auto reminders</span>}</div>
+        {due.length===0 && <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">No reminders. Add one in settings.</p>}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {visibleDue.map(item => {
-          const remaining = item.kmLeft === null ? '' : item.kmLeft <= 0 ? km(Math.abs(item.kmLeft))+' overdue' : km(item.kmLeft)+' left';
+          const remaining = item.kmLeft === null ? '' : item.kmLeft < 0 ? km(Math.abs(item.kmLeft))+' overdue' : item.kmLeft===0 ? 'Due now' : km(item.kmLeft)+' left';
           const dateDue = item.daysLeft !== null && item.daysLeft <= 0;
-          const main = !item.last ? 'Set last service' : dateDue ? 'Date due' : remaining || (item.dueDate ? niceDate(item.dueDate) : '');
+          const main = !item.last ? 'Last service not set' : dateDue ? 'Date due' : remaining || (item.dueDate ? niceDate(item.dueDate) : '');
           const rule = data.intervals[item.task];
           const intervalText = 'Every ' + [rule.km > 0 ? km(rule.km) : '', rule.days > 0 ? rule.days + ' days' : ''].filter(Boolean).join(' or ');
           const secondary = item.last && (item.dueDate || item.estimatedKmDate) ? (item.dueDate && (!item.estimatedKmDate || item.dueDate <= item.estimatedKmDate) ? 'By '+niceDate(item.dueDate) : 'Est. '+niceDate(item.estimatedKmDate!)) : intervalText;
-          return <Card key={item.task} className="glass rounded-2xl"><CardContent className="p-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0"><h3 className="font-bold text-sm">{item.label}</h3><p className={'font-bold text-base '+(item.status==='due'?'text-rose-400':item.status==='soon'?'text-amber-500':'text-foreground')}>{item.last && remaining && (data.vehicle?.autoKm || item.last.odometerEstimated) && !dateDue ? '≈ ' : ''}{main}</p>{secondary && <p className="text-xs text-muted-foreground">{secondary}</p>}</div>
-              <Button variant={item.last?'outline':'secondary'} size="sm" disabled={busy||!!error} onClick={()=>openRecord(item.task,undefined,!item.last)}>{item.last?<><Check className="w-4 h-4 mr-1"/> Done</>:'Set last'}</Button>
+          const Icon = taskIcon(item.task);
+          const theme = statusStyles[item.status];
+          const approximate = !!item.last && item.kmLeft!==null && item.kmLeft!==0 && (data.vehicle?.autoKm || item.last.odometerEstimated) && !dateDue;
+          return <Card key={item.task} className="rounded-2xl border border-border/80 bg-card shadow-sm"><CardContent className="p-4 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0"><div className="flex items-center justify-center h-9 w-9 rounded-xl bg-primary/10 text-primary shrink-0"><Icon className="h-5 w-5" aria-hidden/></div><h3 className="font-semibold text-sm leading-snug">{item.label}</h3></div>
+              <span className={'shrink-0 rounded-full px-2.5 py-1 text-[11px] font-semibold '+theme.badge}>{theme.label}</span>
             </div>
-            {item.last && <details className="mt-2 text-xs text-muted-foreground"><summary className="cursor-pointer">Details</summary><p className="mt-2">{intervalText}</p><p>Last: {niceDate(item.last.date)} · {item.last.odometerEstimated?'≈ ':''}{km(item.last.odometer)}</p>{item.dueKm!==null&&<p>Due at {item.last.odometerEstimated?'≈ ':''}{km(item.dueKm)}</p>}{item.dueDate&&<p>Calendar due: {niceDate(item.dueDate)}</p>}<div className="flex gap-1 mt-1"><Button variant="ghost" size="sm" onClick={()=>openInterval(item.task)}>Edit reminder</Button>{item.dueDate&&<Button variant="ghost" size="sm" onClick={()=>downloadCalendar(item.label,item.dueDate!,item.task,item.last!.key)}><CalendarDays className="w-4 h-4 mr-1"/> Calendar</Button>}</div></details>}
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0"><p className={'font-bold leading-tight tabular-nums '+(item.last?'text-xl':'text-base')+' '+theme.value}>{approximate?'≈ ':''}{main}</p><p className="mt-1 text-xs leading-snug text-muted-foreground">{secondary}</p></div>
+              <Button variant={item.last?'outline':'default'} className="h-11 shrink-0 rounded-xl min-w-[80px] font-semibold shadow-none" disabled={busy||!!error} onClick={()=>openRecord(item.task,undefined,!item.last)}>{item.last?<><Check className="w-4 h-4 mr-1.5"/> Done</>:'Set last'}</Button>
+            </div>
+            {item.last && <>
+              <div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-label={item.label+' interval used'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(item.progress)}><div className={'h-full rounded-full '+theme.bar} style={{width:item.progress+'%'}}/></div>
+              <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1 font-medium">Details</summary><div className="mt-2 rounded-xl bg-muted/40 p-3 space-y-1"><p>{intervalText}</p><p>Last: {niceDate(item.last.date)} · {item.last.odometerEstimated?'≈ ':''}{km(item.last.odometer)}</p>{item.dueKm!==null&&<p>Due at {item.last.odometerEstimated?'≈ ':''}{km(item.dueKm)}</p>}{item.dueDate&&<p>Calendar due: {niceDate(item.dueDate)}</p>}<div className="flex flex-wrap gap-1 pt-1"><Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>openInterval(item.task)}>Edit reminder</Button>{item.dueDate&&<Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>downloadCalendar(item.label,item.dueDate!,item.task,item.last!.key)}><CalendarDays className="w-4 h-4 mr-1"/> Calendar</Button>}</div></div></details>
+            </>}
           </CardContent></Card>;
         })}
-        {extraDue.length > 0 && <Button variant="ghost" className="w-full" onClick={()=>setShowExtraDue(!showExtraDue)}>{showExtraDue?'Show fewer reminders':'More reminders ('+extraDue.length+')'}</Button>}
+        </div>
+        {extraDue.length > 0 && <Button variant="outline" className="w-full h-11 rounded-xl text-sm justify-between" onClick={()=>setShowExtraDue(!showExtraDue)}>{showExtraDue?'Show fewer reminders':'More reminders ('+extraDue.length+')'}<ChevronDown className={'h-4 w-4 transition-transform '+(showExtraDue?'rotate-180':'')}/></Button>}
       </section>
-      <section className="space-y-2">
-        <div className="flex justify-between items-center"><h2 className="font-bold text-lg">History</h2><span className="text-xs text-muted-foreground">{money(records.reduce((s,r)=>s+r.cost,0))} total</span></div>
-        {!records.length && <p className="text-sm text-muted-foreground">No service records yet.</p>}
-        {(showAll?records:records.slice(0,3)).map(r=><Card key={r.key} className="glass rounded-xl"><CardContent className="p-3 flex items-center justify-between gap-2">
-          <div className="min-w-0 flex-1"><p className="font-bold text-sm break-words">{recordTasks(r).map(taskName).join(' + ')}</p><p className="text-xs text-muted-foreground">{niceDate(r.date)} · {r.odometerEstimated?'≈ ':''}{km(r.odometer)}</p></div>
-          <strong className="text-sm">{money(r.cost)}</strong><Button size="icon" variant="ghost" className="shrink-0" aria-label="Edit service" disabled={busy||!!error} onClick={()=>openRecord(r.task,r)}><Pencil className="w-4 h-4"/></Button>
-        </CardContent></Card>)}
-        {records.length>3&&<Button variant="ghost" className="w-full" onClick={()=>setShowAll(!showAll)}>{showAll?'Show less':'See all history ('+records.length+')'}</Button>}
+      <section className="space-y-3" aria-labelledby="history-title">
+        <div className="flex justify-between items-end gap-2"><h2 id="history-title" className="font-bold text-lg flex items-center gap-2"><History className="h-4 w-4 text-muted-foreground"/> History</h2><span className="text-sm font-medium text-muted-foreground">{money(records.reduce((s,r)=>s+r.cost,0))} total</span></div>
+        {!records.length && <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">No service records yet.</p>}
+        {records.length>0&&<div className="rounded-2xl border border-border bg-card divide-y divide-border/80">
+        {(showAll?records:records.slice(0,3)).map(r=><div key={r.key} className="p-3 flex items-center justify-between gap-2 sm:p-4">
+          <div className="min-w-0 flex-1"><p className="font-semibold text-sm leading-snug break-words">{recordTasks(r).map(taskName).join(' + ')}</p><p className="mt-1 text-xs text-muted-foreground">{niceDate(r.date)} · {r.odometerEstimated?'≈ ':''}{km(r.odometer)}</p></div>
+          <strong className="shrink-0 text-sm font-semibold tabular-nums">{money(r.cost)}</strong><Button size="icon" variant="ghost" className="shrink-0 h-11 w-11 rounded-xl" aria-label="Edit service" disabled={busy||!!error} onClick={()=>openRecord(r.task,r)}><Pencil className="w-4 h-4"/></Button>
+        </div>)}
+        </div>}
+        {records.length>3&&<Button variant="outline" className="w-full h-11 rounded-xl" onClick={()=>setShowAll(!showAll)}>{showAll?'Show less':'See all history ('+records.length+')'}</Button>}
       </section>
     </>}
 
     <Dialog open={!!mode} onOpenChange={v=>{if(!v)close();}}>
-      <DialogContent className="w-[94vw] max-w-md max-h-[87dvh] overflow-y-auto rounded-2xl p-4">
-        <DialogHeader><DialogTitle>{mode==='vehicle'?(data.vehicle?'Edit bike':'Set up bike'):mode==='interval'?'Reminder settings':record.key?'Edit service':past?'Last service':'Add service'}</DialogTitle><DialogDescription>{mode==='vehicle'?'Use your actual meter at the end of a completed day.':mode==='interval'?'Set when the task is due.':past?'Enter the last known date and km.':'Select all completed jobs and enter one total bill.'}</DialogDescription></DialogHeader>
+      <DialogContent className="w-[94vw] max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl border-border bg-background p-4 gap-4 sm:p-6">
+        <DialogHeader className="text-left pr-7"><DialogTitle className="text-xl font-bold leading-tight">{mode==='vehicle'?(data.vehicle?'Edit bike':'Set up bike'):mode==='interval'?'Reminder settings':record.key?'Edit service':past?'Last service':'Add service'}</DialogTitle><DialogDescription>{mode==='vehicle'?'Use your actual meter at the end of a completed day.':mode==='interval'?'Set when the task is due.':past?'Enter the last known date and km.':'Select all completed jobs and enter one total bill.'}</DialogDescription></DialogHeader>
         {message&&<p role="status" className="rounded-xl bg-muted p-3 text-sm">{message}</p>}
         {mode==='vehicle'&&<form onSubmit={saveVehicle} className="space-y-3">
-          <Label className="block space-y-1">Actual meter (km)<Input autoFocus className={field} type="number" inputMode="decimal" required min="0" step="0.1" placeholder="31400" value={vehicle.odometer} onChange={e=>setVehicle({...vehicle,odometer:e.target.value,readingDate:today})}/></Label>
+          <Label className="block space-y-2"><span className="block">Actual meter (km)</span><Input autoFocus className={field} type="number" inputMode="decimal" required min="0" step="0.1" placeholder="31400" value={vehicle.odometer} onChange={e=>setVehicle({...vehicle,odometer:e.target.value,readingDate:today})}/></Label>
           <p className="text-xs text-muted-foreground">{vehicle.name} · {niceDate(vehicle.readingDate)} · {vehicle.autoKm?'Auto KM on':'Auto KM off'}</p>
           {!data.vehicle && <label className="flex items-center gap-2 rounded-xl bg-primary/10 p-3 text-sm"><input type="checkbox" checked={vehiclePreset} onChange={e=>setVehiclePreset(e.target.checked)}/> Passion Plus delivery service preset</label>}
           <Button type="button" variant="ghost" className="w-full justify-between" onClick={()=>setDetails(!details)}>Bike name &amp; settings <ChevronDown className="w-4 h-4"/></Button>
           {details&&<div className="space-y-3"><Label className="block space-y-1">Bike name<Input className={field} required maxLength={80} value={vehicle.name} onChange={e=>{setVehicle({...vehicle,name:e.target.value});if(!data.vehicle)setVehiclePreset(/passion\s*plus/i.test(e.target.value));}}/></Label><Label className="block space-y-1">Reading date<Input className={field} type="date" required max={today} value={vehicle.readingDate} onChange={e=>setVehicle({...vehicle,readingDate:e.target.value})}/></Label><label className="flex gap-2 text-sm"><input type="checkbox" checked={vehicle.autoKm} onChange={e=>setVehicle({...vehicle,autoKm:e.target.checked})}/> Count trip km automatically (same bike only)</label>{data.vehicle&&<Button type="button" variant="ghost" className="w-full text-destructive" disabled={busy} onClick={()=>{if(window.confirm('Delete this bike, all maintenance records and reminders? Trip logs stay unchanged; service costs are removed from profit.'))void submit(()=>change(()=>emptyMaintenance()),'Bike and maintenance history deleted.');}}>Delete bike &amp; history</Button>}</div>}
           <Button type="submit" disabled={busy} className="w-full h-12">Save bike</Button>
         </form>}
-        {mode==='record'&&<form onSubmit={saveRecord} className="space-y-3">
+        {mode==='record'&&<form onSubmit={saveRecord} className="space-y-4">
           <fieldset className="space-y-2"><legend className="text-sm font-medium">Jobs completed (select all)</legend>
-            <div className="grid grid-cols-2 gap-2">{TASKS.filter(([id])=>showOtherTasks || CORE_TASKS.includes(id) || record.tasks.includes(id)).map(([id,label])=><button key={id} type="button" aria-pressed={record.tasks.includes(id)} className={'rounded-xl border px-3 py-2.5 text-sm text-left flex items-center gap-2 '+(record.tasks.includes(id)?'border-primary bg-primary/10 text-primary font-bold':'bg-muted/20')} onClick={()=>setRecord(r=>({...r,tasks:r.tasks.includes(id)?r.tasks.filter(t=>t!==id):[...r.tasks,id]}))}>{record.tasks.includes(id)&&<Check className="w-4 h-4 shrink-0"/>}{label}</button>)}</div>
-            <Button type="button" variant="ghost" size="sm" className="w-full" onClick={()=>setShowOtherTasks(!showOtherTasks)}>{showOtherTasks?'Show fewer jobs':'Other jobs'}</Button>
+            <div className={'grid gap-2 grid-cols-2 '+(!showOtherTasks?'min-[390px]:grid-cols-3':'')}>{TASKS.filter(([id])=>showOtherTasks || CORE_TASKS.includes(id) || record.tasks.includes(id)).map(([id,label])=>{const Icon=taskIcon(id);const selected=record.tasks.includes(id);return <button key={id} type="button" aria-pressed={selected} className={'relative min-w-0 min-h-[76px] rounded-xl border px-2 py-3 text-xs sm:text-sm font-semibold flex flex-col items-center justify-center gap-1.5 text-center leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary '+(selected?'border-primary bg-primary/10 text-primary':'border-border bg-card text-foreground hover:bg-muted/40')} onClick={()=>setRecord(r=>({...r,tasks:r.tasks.includes(id)?r.tasks.filter(t=>t!==id):[...r.tasks,id]}))}><Icon className="h-5 w-5 shrink-0" aria-hidden/><span>{label}</span>{selected&&<Check className="absolute top-1.5 right-1.5 w-3.5 h-3.5" aria-hidden/>}</button>;})}</div>
+            <Button type="button" variant="ghost" size="sm" className="w-full h-10" onClick={()=>setShowOtherTasks(!showOtherTasks)}>{showOtherTasks?'Show fewer jobs':'Other jobs'}</Button>
           </fieldset>
-          <Label className="block space-y-1">Total bill (₹){past?' · optional':''}<Input className={field} inputMode="decimal" type="number" min="0" step="0.01" placeholder="0" required={!past} value={record.cost} onChange={e=>setRecord({...record,cost:e.target.value})}/></Label>
-          {!details&&<div className="rounded-xl bg-muted/40 p-3 flex justify-between items-center text-sm"><div><p>{niceDate(record.date)}</p><p className="text-xs text-muted-foreground">{record.odometerEstimated?'Estimated: ':''}{km(num(record.odometer))}</p></div><Button type="button" size="sm" variant="ghost" onClick={()=>setDetails(true)}>Edit</Button></div>}
-          {!past&&<label className="flex gap-2 items-center text-xs"><input type="checkbox" checked={!record.includeInProfit} onChange={e=>setRecord({...record,includeInProfit:!e.target.checked})}/> Exclude from profit (already counted)</label>}
-          {!details&&<Button type="button" variant="ghost" className="w-full justify-between" onClick={()=>setDetails(true)}>More options <ChevronDown className="w-4 h-4"/></Button>}
+          <Label className="block space-y-2"><span className="block">Total bill (₹){past?' · optional':''}</span><Input className={field+" h-14 text-2xl font-bold tabular-nums"} inputMode="decimal" type="number" min="0" step="0.01" placeholder="0" required={!past} value={record.cost} onChange={e=>setRecord({...record,cost:e.target.value})}/></Label>
+          {!details&&<div className="rounded-xl border bg-muted/30 p-3 flex justify-between items-center gap-2 text-sm"><div className="min-w-0 space-y-1"><p className="font-medium flex items-center gap-2"><CalendarDays className="h-4 w-4 text-muted-foreground shrink-0"/>{niceDate(record.date)}</p><p className="text-xs text-muted-foreground flex items-center gap-2"><Gauge className="h-4 w-4 shrink-0"/>{record.odometerEstimated?'Estimated: ':''}{km(num(record.odometer))}</p></div><Button type="button" size="sm" variant="ghost" className="h-11 shrink-0 rounded-xl" onClick={()=>setDetails(true)}>Edit details</Button></div>}
+          {!past&&<label className="flex gap-2 items-center text-sm min-h-11"><input className="h-4 w-4 shrink-0 accent-primary" type="checkbox" checked={!record.includeInProfit} onChange={e=>setRecord({...record,includeInProfit:!e.target.checked})}/> Exclude from profit (already counted)</label>}
           {details&&<div className="space-y-3">
             <Label className="block space-y-1">Date<Input className={field} type="date" max={today} required value={record.date} onChange={e=>setRecord({...record,date:e.target.value,odometer:!record.key&&e.target.value!==today?'':record.odometer,odometerEstimated:!record.key&&e.target.value!==today?false:record.odometerEstimated})}/></Label>
             <Label className="block space-y-1">Meter (km){record.odometerEstimated?' · estimated':''}<Input className={field} type="number" inputMode="decimal" min="0" step="0.1" required value={record.odometer} onChange={e=>setRecord({...record,odometer:e.target.value,odometerEstimated:false})}/></Label>
@@ -203,7 +234,7 @@ export default function MaintenancePage() {
             {record.key&&<Button type="button" variant="ghost" disabled={busy} className="w-full text-destructive" onClick={()=>{if(window.confirm('Delete this record? The next reminder and included profit cost will recalculate.'))void submit(()=>change(d=>({...d,records:d.records.filter(r=>r.key!==record.key)})),'Record deleted.');}}><Trash2 className="w-4 h-4 mr-2"/> Delete record</Button>}
           </div>}
           <p className="text-xs text-muted-foreground">One bill only. Each selected job resets its own reminder.</p>
-          <Button type="submit" disabled={busy} className="w-full h-12">{busy?'Saving…':record.key?'Save changes':'Save service'}</Button>
+          <Button type="submit" disabled={busy} className="w-full h-12 rounded-xl text-base font-semibold text-slate-950">{busy?'Saving…':record.key?'Save changes':'Save service'}</Button>
         </form>}
         {mode==='interval'&&<form onSubmit={saveInterval} className="space-y-3">
           <Label className="block space-y-1">Service<select className={selectClass} value={interval.task} onChange={e=>openInterval(e.target.value as Task)}>{TASKS.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></Label>

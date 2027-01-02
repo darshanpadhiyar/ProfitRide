@@ -25,8 +25,10 @@ export function BottomNav() {
             <Link
               key={item.href}
               href={item.href}
+              aria-label={item.label}
+              aria-current={isActive ? "page" : undefined}
               className={cn(
-                "flex flex-col items-center justify-center gap-1 w-full h-full transition-all relative rounded-2xl px-1",
+                "flex flex-col items-center justify-center gap-1 flex-1 min-w-0 h-full transition-all relative rounded-2xl px-0.5",
                 isActive ? "text-primary" : "text-muted-foreground hover:text-foreground"
               )}
             >
@@ -34,7 +36,7 @@ export function BottomNav() {
                 <div className="absolute top-2 w-1 h-1 bg-primary rounded-full shadow-[0_0_10px_hsl(var(--primary))]" />
               )}
               <item.icon className={cn("w-4 h-4 transition-transform", isActive && "scale-110 stroke-[2.5px]")} />
-              <span className={cn("text-[8px] font-black uppercase tracking-tighter text-center leading-none", isActive && "opacity-100")}>{item.label}</span>
+              <span className={cn("text-[9px] min-[390px]:text-[10px] font-bold whitespace-nowrap uppercase tracking-tighter text-center leading-none", isActive && "opacity-100")}>{item.label === "Attendance" ? <><span className="min-[390px]:hidden">Attend.</span><span className="hidden min-[390px]:inline">Attendance</span></> : item.label}</span>
             </Link>
           );
         })}
