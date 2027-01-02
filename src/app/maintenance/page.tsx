@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Wrench, Plus, CalendarDays, Pencil, Trash2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock, Bell, ArrowLeft } from 'lucide-react';
-import { calculateDue, prioritizeServices, nextServiceDate, calendarEvent, currentOdometer, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
+import { calculateDue, prioritizeServices, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
 
 const num = (value: string) => value.trim() === '' ? NaN : Number(value);
 const validNumber = (value: number, max: number) => Number.isFinite(value) && value >= 0 && value <= max;
@@ -44,8 +44,9 @@ export default function MaintenancePage() {
   const [showOtherReminders, setShowOtherReminders] = useState(false);
   const [past, setPast] = useState(false);
   const [meterDateTouched, setMeterDateTouched] = useState(false);
+  const [includedKmTouched,setIncludedKmTouched]=useState(false);
   const dialogTitleRef = useRef<HTMLHeadingElement>(null);
-  const [vehicle, setVehicle] = useState({ name: '', odometer: '', readingDate: '', autoKm: true });
+  const [vehicle, setVehicle] = useState({ name: '', odometer: '', readingDate: '', autoKm: true, countReadingDay: true, includedKm: '0' });
   const [record, setRecord] = useState<RecordForm>({ key: '', task: 'oil', tasks: ['oil'], date: '', odometer: '', cost: '', notes: '', includeInProfit: true, odometerEstimated: true });
   const [interval, setInterval] = useState({ task: 'oil' as Task, km: '', days: '' });
 
@@ -53,6 +54,9 @@ export default function MaintenancePage() {
   useEffect(() => { setMode(null); setMessage(''); }, [user?.uid]);
 
   const odometer = data.vehicle ? currentOdometer(data.vehicle, entries, today) : 0;
+  const todayLogged = loggedKmForDate(entries,today);
+  const readingDayLogged = data.vehicle ? loggedKmForDate(entries,data.vehicle.readingDate) : 0;
+  const readingDayExcluded = data.vehicle?.autoKm && readingDayLogged > 0 ? readingDayLogged-readingDayAdditionalKm(data.vehicle,entries) : 0;
   const due = prioritizeServices(calculateDue(data, entries, today));
   const urgentCount = due.filter(i=>i.status === 'due').length;
   const soonCount = due.filter(i=>i.status === 'soon').length;
@@ -64,8 +68,8 @@ export default function MaintenancePage() {
 
   function openVehicle() {
     const v = data.vehicle;
-    setVehicle({ name: v?.name ?? 'My vehicle', odometer: v ? String(v.odometer) : '', readingDate: v?.readingDate ?? today, autoKm: v?.autoKm ?? true });
-    setMeterDateTouched(false); setDetails(false); setMessage(''); setMode('vehicle');
+    setVehicle({ name: v?.name ?? 'My vehicle', odometer: v ? String(v.odometer) : '', readingDate: v?.readingDate ?? today, autoKm: v?.autoKm ?? true, countReadingDay: v ? typeof v.readingDayIncludedKm==='number' : true, includedKm: String(v?.readingDayIncludedKm ?? (v ? 0 : todayLogged)) });
+    setMeterDateTouched(false); setIncludedKmTouched(false); setDetails(false); setMessage(''); setMode('vehicle');
   }
   function openRecord(task?: Task, existing?: MaintenanceRecord, previous = false) {
     setPast(previous); setDetails(previous || !!existing || !data.vehicle?.autoKm);
@@ -99,7 +103,9 @@ export default function MaintenancePage() {
     const value = num(vehicle.odometer);
     if (!vehicle.name.trim() || !validNumber(value, 10000000) || !vehicle.readingDate || vehicle.readingDate > today)
       return setMessage('Enter your vehicle name, actual meter reading and valid date.');
-    const next: Vehicle = { ...vehicle, name: vehicle.name.trim(), odometer: value };
+    const included = num(vehicle.includedKm);
+    if (vehicle.countReadingDay && !validNumber(included,10000000)) return setMessage('Enter how many km are already included in the reading (0 if none).');
+    const next: Vehicle = { name: vehicle.name.trim(), odometer: value, readingDate: vehicle.readingDate, autoKm: vehicle.autoKm, readingDayIncludedKm: vehicle.countReadingDay ? included : null };
     void submit(() => change(d => ({ ...d, vehicle: next })), 'Vehicle saved.');
   }
   function saveRecord(e: FormEvent) {
@@ -164,7 +170,8 @@ export default function MaintenancePage() {
             <div className="mt-6">
               <p className="text-xs font-medium tracking-wide text-sky-100/80">{data.vehicle.autoKm?'Estimated odometer':'Last saved odometer'}</p>
               <div className="flex flex-wrap items-baseline gap-x-2"><span className="text-[clamp(1.85rem,8vw,2.75rem)] font-bold tabular-nums tracking-tight leading-tight">{data.vehicle.autoKm?'≈ ':''}{Math.round(odometer).toLocaleString('en-IN')}</span><span className="text-sm font-medium text-sky-100/80">km</span></div>
-              <p className="mt-1 text-xs text-sky-100/80">{data.vehicle.autoKm?'Updated from trip logs':'Reading · '+niceDate(data.vehicle.readingDate)}</p>
+              <p className="mt-1 text-xs text-sky-100/80">{data.vehicle.autoKm?'+'+km(Math.max(0,odometer-data.vehicle.odometer))+' from logs since reading':'Reading · '+niceDate(data.vehicle.readingDate)}</p>
+              <p className="mt-1 text-xs text-sky-100/80">Today's log: {km(todayLogged)}</p>
             </div>
             <div className="mt-4 flex items-center justify-between gap-2 border-t border-white/15 pt-3 md:mt-6 md:flex-col md:items-start md:justify-center md:border-t-0 md:border-l md:pl-6 md:pt-0">
               <span className="flex items-center gap-2 text-sm text-sky-100/90"><Wallet className="h-4 w-4 shrink-0"/> Service cost this month</span>
@@ -172,6 +179,7 @@ export default function MaintenancePage() {
             </div>
           </CardContent>
         </Card>
+        {data.vehicle.autoKm&&data.vehicle.readingDate===today&&readingDayExcluded>0&&<div className="rounded-xl border border-amber-400/40 bg-amber-50 dark:bg-amber-500/10 p-3 flex items-center gap-2 text-xs"><CircleAlert className="w-4 h-4 shrink-0 text-amber-600"/><p className="flex-1 min-w-0">{km(readingDayExcluded)} of today's log is excluded to avoid double counting. If your meter was read before riding, correct it in Edit meter.</p><Button variant="outline" size="sm" className="h-10 shrink-0" onClick={openVehicle}>Edit</Button></div>}
         <Button className="w-full h-12 text-base rounded-xl font-semibold text-slate-950 shadow-md shadow-primary/20" disabled={busy||!!error} onClick={()=>openRecord()}><Plus className="w-5 h-5 mr-2"/> Add service</Button>
       </section>
       <section className="space-y-3" aria-labelledby="next-service-title">
@@ -206,7 +214,7 @@ export default function MaintenancePage() {
             </div>
             {item.last && <>
               <div className="h-1.5 rounded-full bg-muted overflow-hidden" role="progressbar" aria-label={item.label+' interval used'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(item.progress)}><div className={'h-full rounded-full '+theme.bar} style={{width:item.progress+'%'}}/></div>
-              <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1 font-medium">Details</summary><div className="mt-2 rounded-xl bg-muted/40 p-3 space-y-1"><p>{intervalText}</p><p>Last: {niceDate(item.last.date)} · {item.last.odometerEstimated?'≈ ':''}{km(item.last.odometer)}</p>{item.dueKm!==null&&<p>Due at {item.last.odometerEstimated?'≈ ':''}{km(item.dueKm)}</p>}{item.dueDate&&<p>Calendar due: {niceDate(item.dueDate)}</p>}<div className="flex flex-wrap gap-1 pt-1"><Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>openInterval(item.task)}>Edit reminder</Button>{nextDate&&item.status!=='due'&&nextDate.date>=today&&<Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>downloadCalendar(item.label,nextDate.date,item.task,item.last!.key)}><CalendarDays className="w-4 h-4 mr-1"/> {nextDate.estimated?"Est. calendar":"Calendar"}</Button>}</div></div></details>
+              <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1 font-medium">Details</summary><div className="mt-2 rounded-xl bg-muted/40 p-3 space-y-1"><p>{intervalText}</p>{item.dueKm!==null&&<p>Distance since service: {data.vehicle?.autoKm||item.last.odometerEstimated?'≈ ':''}{km(Math.max(0,odometer-item.last.odometer))}</p>}<p>Last: {niceDate(item.last.date)} · {item.last.odometerEstimated?'≈ ':''}{km(item.last.odometer)}</p>{item.dueKm!==null&&<p>Due at {item.last.odometerEstimated?'≈ ':''}{km(item.dueKm)}</p>}{item.dueDate&&<p>Calendar due: {niceDate(item.dueDate)}</p>}<div className="flex flex-wrap gap-1 pt-1"><Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>openInterval(item.task)}>Edit reminder</Button>{nextDate&&item.status!=='due'&&nextDate.date>=today&&<Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>downloadCalendar(item.label,nextDate.date,item.task,item.last!.key)}><CalendarDays className="w-4 h-4 mr-1"/> {nextDate.estimated?"Est. calendar":"Calendar"}</Button>}</div></div></details>
             </>}
           </CardContent></Card>;
         })}
@@ -245,17 +253,22 @@ export default function MaintenancePage() {
           </div>
           <div className="space-y-2">
             <Label htmlFor="actual-meter" className="flex items-center gap-2 font-semibold"><Gauge className="h-4 w-4 text-primary"/> Actual meter (km)</Label>
-            <div className="relative"><Input id="actual-meter" className={field+' h-14 pr-12 font-bold text-xl tabular-nums'} type="number" inputMode="decimal" required min="0" max="10000000" step="0.1" placeholder="Enter km" value={vehicle.odometer} onChange={e=>setVehicle(v=>({...v,odometer:e.target.value,readingDate:meterDateTouched?v.readingDate:today}))}/><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">km</span></div>
+            <div className="relative"><Input id="actual-meter" className={field+' h-14 pr-12 font-bold text-xl tabular-nums'} type="number" inputMode="decimal" required min="0" max="10000000" step="0.1" placeholder="Enter km" value={vehicle.odometer} onChange={e=>setVehicle(v=>{const date=meterDateTouched?v.readingDate:today;return {...v,odometer:e.target.value,readingDate:date,...(date!==v.readingDate?{countReadingDay:date===today,includedKm:String(date===today?todayLogged:0)}:date===today&&v.countReadingDay&&!includedKmTouched?{includedKm:String(todayLogged)}:{})};})}/><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">km</span></div>
           </div>
           <div className="space-y-2">
             <Label htmlFor="reading-date" className="flex items-center gap-2 font-semibold"><CalendarDays className="h-4 w-4 text-primary"/> Reading date</Label>
-            <Input id="reading-date" className={field} type="date" required max={today} value={vehicle.readingDate} onChange={e=>{setMeterDateTouched(true);setVehicle(v=>({...v,readingDate:e.target.value}));}}/>
-            <p className="text-xs text-muted-foreground leading-relaxed">Read the meter after your last ride.</p>
+            <Input id="reading-date" className={field} type="date" required max={today} value={vehicle.readingDate} onChange={e=>{setMeterDateTouched(true);setIncludedKmTouched(false);const date=e.target.value;setVehicle(v=>({...v,readingDate:date,countReadingDay:date===today,includedKm:String(date===today?todayLogged:0)}));}}/>
+            <p className="text-xs text-muted-foreground leading-relaxed">Choose the actual date this meter reading was taken.</p>
           </div>
           <div className="rounded-2xl border bg-card p-3 flex items-center gap-3">
-            <div className="flex-1 min-w-0"><Label htmlFor="vehicle-auto-km" className="block font-semibold text-sm">Auto KM tracking</Label><p id="auto-km-help" className="mt-1 text-xs text-muted-foreground leading-relaxed">Adds trip distance after the reading date (same vehicle only).</p></div>
+            <div className="flex-1 min-w-0"><Label htmlFor="vehicle-auto-km" className="block font-semibold text-sm">Auto KM tracking</Label><p id="auto-km-help" className="mt-1 text-xs text-muted-foreground leading-relaxed">Updates from your trip logs (same vehicle only).</p></div>
             <Switch id="vehicle-auto-km" type="button" aria-describedby="auto-km-help" checked={vehicle.autoKm} onCheckedChange={autoKm=>setVehicle(v=>({...v,autoKm}))} disabled={busy}/>
           </div>
+          {vehicle.autoKm&&<div className="rounded-xl border bg-card p-3 space-y-3">
+            <div className="flex gap-3 items-center"><div className="flex-1 min-w-0"><Label htmlFor="reading-day-count" className="font-semibold text-sm">Count trips on reading date</Label><p className="text-xs text-muted-foreground mt-1">Switch off if the meter includes the entire day's travel.</p></div><Switch id="reading-day-count" type="button" checked={vehicle.countReadingDay} onCheckedChange={countReadingDay=>{setIncludedKmTouched(true);setVehicle(v=>({...v,countReadingDay}));}}/></div>
+            {vehicle.countReadingDay&&<div className="space-y-2"><Label htmlFor="included-km" className="text-sm">KM already included in meter</Label><Input id="included-km" className={field} type="number" inputMode="decimal" min="0" max="10000000" step="0.1" required value={vehicle.includedKm} onChange={e=>{setIncludedKmTouched(true);setVehicle(v=>({...v,includedKm:e.target.value}));}}/><p className="text-xs text-muted-foreground">Enter 0 for a reading before riding. Only additional distance on that day is added.</p></div>}
+            <p className="text-xs text-muted-foreground">Logged on reading date: {km(loggedKmForDate(entries,vehicle.readingDate))}</p>
+          </div>}
           <Button type="submit" disabled={busy} className="w-full h-12 rounded-xl font-semibold text-base">{busy?'Saving…':'Save vehicle'}</Button>
           {data.vehicle&&<details className="rounded-xl border border-border p-3">
             <summary className="cursor-pointer text-xs text-muted-foreground font-medium">Manage vehicle</summary>

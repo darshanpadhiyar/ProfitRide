@@ -108,3 +108,27 @@ test('due services are first; future calendar picks the earliest limit', async()
   assert.deepEqual(nextServiceDate({...base,dueDate:null,estimatedKmDate:'2027-02-08'}),{date:'2027-02-08',estimated:true});
   assert.equal(nextServiceDate({...base,dueDate:null,estimatedKmDate:null}),null);
 });
+
+test('rider example: yesterday 3000, today 400 logged, oil changed at 3300',()=>{
+  const v={name:'Delivery vehicle',odometer:3000,readingDate:'2027-01-01',autoKm:true};
+  const d=configuredMaintenance();d.vehicle=v;d.records=[{...record,date:'2027-01-02',odometer:3300}];
+  const logs=[{date:'2027-01-02',distance:400}];
+  assert.equal(currentOdometer(v,logs,'2027-01-02'),3400);
+  const oil=calculateDue(d,logs,'2027-01-02').find(i=>i.task==='oil');
+  assert.equal(oil.kmLeft,3900);assert.equal(oil.dueKm,7300);
+  assert.equal(calculateDue(d,[{...logs[0],distance:500}],'2027-01-02').find(i=>i.task==='oil').kmLeft,3800);
+});
+test('reading day includes only additional km, supports edits, deletion and legacy exclusion', async()=>{
+  const {loggedKmForDate}=await import('../src/lib/maintenance.ts');
+  const v={name:'Delivery vehicle',odometer:3000,readingDate:'2027-01-02',autoKm:true};
+  const logs=[{date:'2027-01-02',distance:400}];
+  assert.equal(currentOdometer(v,logs,'2027-01-02'),3000);
+  assert.equal(currentOdometer({...v,readingDayIncludedKm:0},logs,'2027-01-02'),3400);
+  const split={...v,odometer:3200,readingDayIncludedKm:200};
+  assert.equal(currentOdometer(split,logs,'2027-01-02'),3400);
+  assert.equal(currentOdometer(split,[{date:'2027-01-02',distance:100}],'2027-01-02'),3200);
+  assert.equal(currentOdometer(split,[],'2027-01-02'),3200);
+  assert.equal(currentOdometer(split,[...logs,{date:'2027-01-03',distance:200}],'2027-01-03'),3600);
+  assert.equal(currentOdometer({...split,autoKm:false},logs,'2027-01-02'),3200);
+  assert.equal(loggedKmForDate([{date:'2027-01-02T12:00:00Z',distance:'400'},{date:'2027-01-02',distance:-20}],'2027-01-02'),400);
+});

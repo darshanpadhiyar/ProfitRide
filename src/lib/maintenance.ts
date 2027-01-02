@@ -6,12 +6,12 @@ export const TASKS = [
 ] as const;
 export type Task = typeof TASKS[number][0];
 export type Interval = { km: number; days: number };
-export type Vehicle = { name: string; odometer: number; readingDate: string; autoKm: boolean };
+export type Vehicle = { name: string; odometer: number; readingDate: string; autoKm: boolean; readingDayIncludedKm?: number | null };
 export type MaintenanceRecord = {
   key: string; task: Task; tasks?: Task[]; date: string; odometer: number; cost: number; notes: string; includeInProfit?: boolean; odometerEstimated?: boolean;
 };
 export type Maintenance = { vehicle: Vehicle | null; intervals: Record<Task, Interval>; records: MaintenanceRecord[] };
-export type TripDistance = { date: string; distance: number };
+export type TripDistance = { date: string; distance: number | string };
 
 export function todayLocal(now = new Date()): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -29,11 +29,31 @@ export function emptyMaintenance(): Maintenance {
   // No manufacturer defaults: riders choose their own maintenance limits.
   return { vehicle: null, intervals, records: [] };
 }
+// Delivery logs are daily totals. Accept ISO date/time strings from older imports
+// as their written calendar date, and only finite positive numeric distances.
+function tripDate(trip: TripDistance): string {
+  return typeof trip.date === 'string' && /^\d{4}-\d{2}-\d{2}(?:$|T)/.test(trip.date) ? trip.date.slice(0,10) : '';
+}
+function tripKm(trip: TripDistance): number {
+  const distance = typeof trip.distance === 'number' ? trip.distance : typeof trip.distance === 'string' && trip.distance.trim() ? Number(trip.distance) : 0;
+  return Number.isFinite(distance) && distance > 0 ? distance : 0;
+}
+export function loggedKmForDate(trips: TripDistance[], date: string): number {
+  return date ? trips.reduce((sum,trip)=>sum+(tripDate(trip)===date?tripKm(trip):0),0) : 0;
+}
+export function readingDayAdditionalKm(vehicle: Vehicle, trips: TripDistance[]): number {
+  // Unset/null preserves the legacy end-of-day baseline. A numeric value is
+  // the portion of that day's total already covered by the physical reading.
+  const included=vehicle.readingDayIncludedKm;
+  return typeof included==='number' && Number.isFinite(included) && included>=0
+    ? Math.max(0,loggedKmForDate(trips,vehicle.readingDate)-included) : 0;
+}
 export function currentOdometer(vehicle: Vehicle, trips: TripDistance[], today: string): number {
-  // Reading is the end-of-day baseline. This avoids counting the same day's log twice.
-  return vehicle.odometer + (vehicle.autoKm ? trips.reduce((sum, trip) =>
-    trip.date > vehicle.readingDate && trip.date <= today && Number.isFinite(trip.distance) && trip.distance > 0
-      ? sum + trip.distance : sum, 0) : 0);
+  if (!vehicle.autoKm || vehicle.readingDate>today) return vehicle.odometer;
+  return vehicle.odometer + readingDayAdditionalKm(vehicle,trips) + trips.reduce((sum,trip)=>{
+    const date=tripDate(trip);
+    return date>vehicle.readingDate&&date<=today ? sum+tripKm(trip) : sum;
+  },0);
 }
 export type MaintenanceDue = {
   task: Task; label: string; last: MaintenanceRecord | null; dueKm: number | null;
@@ -96,10 +116,10 @@ export function averageCalendarKm(vehicle: Vehicle, trips: TripDistance[], today
   if (!vehicle.autoKm) return 0;
   const recent = addCalendarDays(today, -30);
   const start = vehicle.readingDate > recent ? vehicle.readingDate : recent;
-  const valid = trips.filter(t => t.date > start && t.date <= today && Number.isFinite(t.distance) && t.distance > 0);
-  if (new Set(valid.map(t=>t.date)).size < 3) return 0;
+  const valid = trips.filter(t => tripDate(t) > start && tripDate(t) <= today && tripKm(t)>0);
+  if (new Set(valid.map(tripDate)).size < 3) return 0;
   const elapsed = daysBetween(start,today);
-  return elapsed > 0 ? valid.reduce((n,t)=>n+t.distance,0)/elapsed : 0;
+  return elapsed > 0 ? valid.reduce((n,t)=>n+tripKm(t),0)/elapsed : 0;
 }
 
 // Legacy preview records were tracked separately; never silently deduct them.

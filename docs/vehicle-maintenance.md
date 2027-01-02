@@ -1,9 +1,9 @@
 # Vehicle maintenance
 Open **Vehicle** from the bottom navigation or the Dashboard card.
 
-1. Enter the vehicle name and actual end-of-day odometer reading.
-2. Optionally enable trip-based mileage. This assumes all logs strictly after the reading date are for the same vehicle. It is an estimate, not GPS or a live odometer. Future-dated entries are excluded. Correct the baseline whenever necessary.
-3. Add past completed services with the actual date, odometer and total cost. A full service and oil change can each have a record; assign the bill cost once.
+1. Enter the vehicle name and actual odometer reading and its date.
+2. Optionally enable trip-based mileage. All logs must be for the same vehicle. Trips after the reading date always count. To include additional distance on the reading date itself, enable Count trips on reading date and enter the portion already included in the actual meter; enter zero for a reading before rides. Turn this off for a reading that covers the entire day. Older profiles keep their end-of-day behavior until edited. It is an estimate, not GPS or a live odometer. Future-dated entries are excluded. Correct the baseline whenever necessary.
+3. Add past completed services with the actual date, odometer and total cost. Select oil and full service together for one combined bill when performed in the same visit.
 4. Edit each task's kilometre and/or day interval. Zero disables that limit. The first limit reached determines when maintenance is due. Add a last record before relying on the reminder. New users choose their own intervals; no schedule is applied automatically.
 5. Use Record done after completing maintenance. Edit or delete records to correct history. Calendar exports for date-based reminders contain a one-day alert; import the file into a calendar that supports alarms. In-app distance alerts update on opening the app; there is no background push service.
 
