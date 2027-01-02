@@ -13,8 +13,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Wrench, Plus, CalendarDays, Pencil, Trash2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock, Bell, ArrowLeft, Wind, Zap, CircleDot, Battery, ShieldCheck, FileCheck2 } from 'lucide-react';
-import { calculateDue, prioritizeServices, serviceJobStatus, recordIntervalChoice, applyRecordIntervals, setReminderInterval, addCalendarDays, type RecordIntervalDraft, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, INDIVIDUAL_TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
+import { Wrench, Plus, CalendarDays, Pencil, Trash2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock, Bell, ArrowLeft, Wind, Zap, CircleDot, Battery, ShieldCheck, FileCheck2, Search, SlidersHorizontal, X, BellOff } from 'lucide-react';
+import { calculateDue, prioritizeServices, inactiveReminderTasks, filterMaintenanceHistory, type HistoryDateFilter, serviceJobStatus, recordIntervalChoice, applyRecordIntervals, setReminderInterval, addCalendarDays, type RecordIntervalDraft, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, INDIVIDUAL_TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
 
 const num = (value: string) => value.trim() === '' ? NaN : Number(value);
 const validNumber = (value: number, max: number) => Number.isFinite(value) && value >= 0 && value <= max;
@@ -38,7 +38,11 @@ export default function MaintenancePage() {
   const [message, setMessage] = useState('');
   const [details, setDetails] = useState(false);
   const [showAll, setShowAll] = useState(false);
-  const [showExtraDue, setShowExtraDue] = useState(false);
+  const [reminderFilter,setReminderFilter]=useState<'active'|'inactive'>('active');
+  const [historySearch,setHistorySearch]=useState('');
+  const [historyJob,setHistoryJob]=useState<Task|'all'>('all');
+  const [historyPeriod,setHistoryPeriod]=useState<HistoryDateFilter>('all');
+  const [showHistoryFilters,setShowHistoryFilters]=useState(false);
   const [showOtherTasks, setShowOtherTasks] = useState(false);
   const [intervalEditing, setIntervalEditing] = useState(false);
   const [showOtherReminders, setShowOtherReminders] = useState(false);
@@ -56,7 +60,7 @@ export default function MaintenancePage() {
   const [interval, setInterval] = useState({ task: 'oil' as Task, km: '', days: '' });
 
   useEffect(() => { if (!isUserLoading && !user) router.replace('/login'); }, [isUserLoading, user, router]);
-  useEffect(() => { setMode(null); setMessage(''); }, [user?.uid]);
+  useEffect(() => { setMode(null); setMessage(''); setReminderFilter('active');setHistorySearch('');setHistoryJob('all');setHistoryPeriod('all');setShowHistoryFilters(false);setShowAll(false); }, [user?.uid]);
 
   const odometer = data.vehicle ? currentOdometer(data.vehicle, entries, today) : 0;
   const todayLogged = loggedKmForDate(entries,today);
@@ -66,9 +70,13 @@ export default function MaintenancePage() {
   const urgentCount = due.filter(i=>i.status === 'due').length;
   const soonCount = due.filter(i=>i.status === 'soon').length;
   const missingCore = due.filter(i=>CORE_TASKS.includes(i.task) && i.status === 'missing').length;
-  const extraDue = due.filter(i=> !CORE_TASKS.includes(i.task) && i.status !== 'due' && i.status !== 'soon');
-  const visibleDue = showExtraDue ? due : due.filter(i=> CORE_TASKS.includes(i.task) || i.status === 'due' || i.status === 'soon');
+  const inactive = inactiveReminderTasks(data);
   const records = [...data.records].sort((a,b) => b.date.localeCompare(a.date) || b.odometer - a.odometer);
+  const historyFiltered=!!historySearch.trim()||historyJob!=='all'||historyPeriod!=='all';
+  const historyFilterCount=Number(historyJob!=='all')+Number(historyPeriod!=='all');
+  const historyResults=filterMaintenanceHistory(records,historySearch,historyJob,historyPeriod,today);
+  const historyLimit=historyFiltered?8:3;
+  function clearHistoryFilters(){setHistorySearch('');setHistoryJob('all');setHistoryPeriod('all');setShowAll(false);}
   const monthly = records.filter(r => r.date.startsWith(today.slice(0,7))).reduce((s,r) => s + r.cost, 0);
   const selectedJobs = record.tasks.filter(t=>t!=='service');
   const legacyVisit = !!record.key && record.tasks.includes('service');
@@ -223,15 +231,20 @@ export default function MaintenancePage() {
         <Button className="w-full h-12 text-base rounded-xl font-semibold text-slate-950 shadow-md shadow-primary/20" disabled={busy||!!error} onClick={()=>openRecord()}><Plus className="w-5 h-5 mr-2"/> Add service</Button>
       </section>
       <section className="space-y-3" aria-labelledby="next-service-title">
-        <div className="flex items-center justify-between gap-2"><h2 id="next-service-title" className="font-bold text-lg">Next service</h2><div className="flex flex-wrap justify-end gap-1.5 text-[11px] font-semibold">{urgentCount>0&&<span className="rounded-full bg-red-100 dark:bg-red-500/20 px-2 py-1 text-red-800 dark:text-red-200">{urgentCount} due</span>}{soonCount>0&&<span className="rounded-full bg-amber-100 dark:bg-amber-500/20 px-2 py-1 text-amber-800 dark:text-amber-200">{soonCount} soon</span>}{!urgentCount&&!soonCount&&due.length>0&&<span className="rounded-full bg-muted px-2 py-1 text-muted-foreground">{due.length} active</span>}</div></div>
+        <div className="flex items-center justify-between gap-2"><h2 id="next-service-title" className="font-bold text-lg">Next service</h2><div className="flex flex-wrap justify-end gap-1.5 text-[11px] font-semibold">{reminderFilter==='active'&&urgentCount>0&&<span className="rounded-full bg-red-100 dark:bg-red-500/20 px-2 py-1 text-red-800 dark:text-red-200">{urgentCount} due</span>}{reminderFilter==='active'&&soonCount>0&&<span className="rounded-full bg-amber-100 dark:bg-amber-500/20 px-2 py-1 text-amber-800 dark:text-amber-200">{soonCount} soon</span>}{reminderFilter==='active'&&!urgentCount&&!soonCount&&due.length>0&&<span className="rounded-full bg-muted px-2 py-1 text-muted-foreground">{due.length} active</span>}</div></div>
+        <div role="group" aria-label="Filter reminders" className="grid grid-cols-2 gap-1 rounded-2xl border border-border bg-muted/40 p-1">
+          <button type="button" aria-pressed={reminderFilter==='active'} onClick={()=>setReminderFilter('active')} className={'flex items-center justify-center gap-2 min-h-[44px] rounded-xl text-sm font-semibold transition-colors '+(reminderFilter==='active'?'bg-card text-primary shadow-sm':'text-muted-foreground hover:text-foreground')}><Bell className="h-4 w-4 shrink-0"/> Active <span className={'rounded-full px-2 py-0.5 text-xs '+(reminderFilter==='active'?'bg-primary/10':'bg-muted')}>{due.length}</span></button>
+          <button type="button" aria-pressed={reminderFilter==='inactive'} onClick={()=>setReminderFilter('inactive')} className={'flex items-center justify-center gap-2 min-h-[44px] rounded-xl text-sm font-semibold transition-colors '+(reminderFilter==='inactive'?'bg-card text-primary shadow-sm':'text-muted-foreground hover:text-foreground')}><BellOff className="h-4 w-4 shrink-0"/> Inactive <span className={'rounded-full px-2 py-0.5 text-xs '+(reminderFilter==='inactive'?'bg-primary/10':'bg-muted')}>{inactive.length}</span></button>
+        </div>
+        {reminderFilter==='active'?<>
         {missingCore > 0 && <div className="flex items-start gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-3">
           <History className="mt-0.5 h-5 w-5 shrink-0 text-primary" aria-hidden/>
           <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Add your last service</p><p className="mt-1 text-xs text-muted-foreground">One entry for all jobs from the same visit.</p></div>
           <Button variant="outline" size="sm" className="h-11 shrink-0 rounded-xl" onClick={()=>openRecord(undefined,undefined,true)} disabled={busy||!!error}>Add past</Button>
         </div>}
-        {due.length===0 && <Card className="rounded-2xl border border-dashed bg-card"><CardContent className="p-4 flex flex-col gap-3"><div className="flex gap-3 items-center"><div className="rounded-xl bg-primary/10 p-3 text-primary"><Bell className="h-5 w-5"/></div><div><p className="font-semibold text-sm">Set your service reminders</p><p className="text-xs text-muted-foreground mt-1">Choose your own distance or day limits. We'll track them from your records.</p></div></div><Button className="h-11 rounded-xl" onClick={()=>openInterval()} disabled={busy||!!error}>Set reminders <ChevronRight className="ml-1 h-4 w-4"/></Button></CardContent></Card>}
+        {due.length===0 && <Card className="rounded-2xl border border-dashed bg-card"><CardContent className="p-4 flex flex-col gap-3"><div className="flex gap-3 items-center"><div className="rounded-xl bg-primary/10 p-3 text-primary"><Bell className="h-5 w-5"/></div><div><p className="font-semibold text-sm">Set your service reminders</p><p className="text-xs text-muted-foreground mt-1">Choose your own distance or day limits. We'll track them from your records.</p></div></div><Button className="h-11 rounded-xl" onClick={()=>setReminderFilter('inactive')} disabled={busy||!!error}>View inactive reminders <ChevronRight className="ml-1 h-4 w-4"/></Button></CardContent></Card>}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-        {visibleDue.map(item => {
+        {due.map(item => {
           const remaining = item.kmLeft === null ? '' : item.kmLeft < 0 ? km(Math.abs(item.kmLeft))+' overdue' : item.kmLeft===0 ? 'Due now' : km(item.kmLeft)+' left';
           const dateDue = item.daysLeft !== null && item.daysLeft <= 0;
           const dateRemaining = item.daysLeft === null ? '' : item.daysLeft < 0 ? Math.abs(item.daysLeft)+' days overdue' : item.daysLeft===0 ? 'Due today' : item.daysLeft+' days left';
@@ -254,18 +267,41 @@ export default function MaintenancePage() {
             </div>
             {item.last && <>
               <div className="h-1 rounded-full bg-muted overflow-hidden" role="progressbar" aria-label={item.label+' interval used'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(item.progress)}><div className={'h-full rounded-full '+theme.bar} style={{width:item.progress+'%'}}/></div>
-              <details className="text-xs text-muted-foreground"><summary className="cursor-pointer py-1 font-medium">Details</summary><div className="mt-2 rounded-xl bg-muted/40 p-3 space-y-1"><p>{intervalText}</p>{item.dueKm!==null&&<p>Distance since service: {data.vehicle?.autoKm||item.last.odometerEstimated?'≈ ':''}{km(Math.max(0,odometer-item.last.odometer))}</p>}<p>Last: {niceDate(item.last.date)} · {item.last.odometerEstimated?'≈ ':''}{km(item.last.odometer)}</p>{item.dueKm!==null&&<p>Due at {item.last.odometerEstimated?'≈ ':''}{km(item.dueKm)}</p>}{item.dueDate&&<p>Calendar due: {niceDate(item.dueDate)}</p>}<div className="flex flex-wrap gap-1 pt-1"><Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>openInterval(item.task)}>Edit reminder</Button>{nextDate&&item.status!=='due'&&nextDate.date>=today&&<Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>downloadCalendar(item.label,nextDate.date,item.task,item.last!.key)}><CalendarDays className="w-4 h-4 mr-1"/> {nextDate.estimated?"Est. calendar":"Calendar"}</Button>}</div></div></details>
+              <details className="text-xs text-muted-foreground"><summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden py-1 font-medium flex items-center gap-1"><ChevronDown className="w-3.5 h-3.5"/> Details</summary><div className="mt-2 rounded-xl bg-muted/40 p-3 space-y-1"><p>{intervalText}</p>{item.dueKm!==null&&<p>Distance since service: {data.vehicle?.autoKm||item.last.odometerEstimated?'≈ ':''}{km(Math.max(0,odometer-item.last.odometer))}</p>}<p>Last: {niceDate(item.last.date)} · {item.last.odometerEstimated?'≈ ':''}{km(item.last.odometer)}</p>{item.dueKm!==null&&<p>Due at {item.last.odometerEstimated?'≈ ':''}{km(item.dueKm)}</p>}{item.dueDate&&<p>Calendar due: {niceDate(item.dueDate)}</p>}<div className="flex flex-wrap gap-1 pt-1"><Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>openInterval(item.task)}>Edit reminder</Button>{nextDate&&item.status!=='due'&&nextDate.date>=today&&<Button variant="ghost" className="h-10 px-2" size="sm" onClick={()=>downloadCalendar(item.label,nextDate.date,item.task,item.last!.key)}><CalendarDays className="w-4 h-4 mr-1"/> {nextDate.estimated?"Est. calendar":"Calendar"}</Button>}</div></div></details>
             </>}
           </CardContent></Card>;
         })}
         </div>
-        {extraDue.length > 0 && <Button variant="outline" className="w-full h-11 rounded-xl text-sm justify-between" onClick={()=>setShowExtraDue(!showExtraDue)}>{showExtraDue?'Show fewer reminders':'More reminders ('+extraDue.length+')'}<ChevronDown className={'h-4 w-4 transition-transform '+(showExtraDue?'rotate-180':'')}/></Button>}
+        </>:<>
+          {inactive.length===0?<p className="rounded-xl border border-dashed bg-card p-4 text-sm text-muted-foreground">All individual reminders are active.</p>:<div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">{inactive.map(([task,label])=>{
+            const Icon=taskIcon(task);
+            const last=serviceJobStatus(data,task,today,odometer).last;
+            return <Card key={task} className="rounded-2xl border bg-card"><CardContent className="p-3 flex items-center gap-2.5">
+              <div className="h-9 w-9 shrink-0 rounded-xl bg-muted text-muted-foreground grid place-items-center"><Icon className="h-5 w-5"/></div>
+              <div className="flex-1 min-w-0"><h3 className="font-semibold text-sm leading-snug">{label}</h3><p className="text-xs text-muted-foreground mt-0.5">Reminder off</p>{last&&<p className="text-[11px] text-muted-foreground leading-snug mt-1">Last: {niceDate(last.date)} · {last.odometerEstimated?'≈ ':''}{km(last.odometer)}</p>}</div>
+              <Button type="button" size="sm" variant="outline" aria-label={'Set '+label+' reminder'} disabled={busy||!!error} onClick={()=>openInterval(task)} className="h-11 shrink-0 rounded-xl px-2.5"><Plus className="h-3.5 w-3.5 mr-1"/> Set</Button>
+            </CardContent></Card>;
+          })}</div>}
+        </>}
       </section>
       <section className="space-y-3" aria-labelledby="history-title">
-        <div className="flex justify-between items-end gap-2"><h2 id="history-title" className="font-bold text-lg flex items-center gap-2"><History className="h-4 w-4 text-muted-foreground"/> History</h2><span className="text-sm font-medium text-muted-foreground">{money(records.reduce((s,r)=>s+r.cost,0))} total</span></div>
-        {!records.length && <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">No service records yet.</p>}
-        {records.length>0&&<div className="rounded-2xl border border-border bg-card divide-y divide-border/80">
-        {(showAll?records:records.slice(0,3)).map(r=>{
+        <div className="flex justify-between items-end gap-2"><h2 id="history-title" className="font-bold text-lg flex items-center gap-2"><History className="h-4 w-4 text-muted-foreground"/> History</h2><span className="text-sm font-medium text-muted-foreground">{money(historyResults.reduce((sum,r)=>sum+r.cost,0))} {historyFiltered?'matched':'total'}</span></div>
+        <div className="space-y-2">
+          <div className="flex gap-2 items-center">
+            <div className="relative flex-1 min-w-0"><Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none"/><Input aria-label="Search history" type="text" inputMode="search" placeholder="Search history" autoComplete="off" value={historySearch} onChange={e=>{setHistorySearch(e.target.value);setShowAll(false);}} className={'h-11 w-full min-w-0 rounded-xl bg-card pl-9 text-base md:text-base '+(historySearch?'pr-9':'pr-3')}/>{historySearch&&<button type="button" aria-label="Clear history search" onClick={()=>{setHistorySearch('');setShowAll(false);}} className="absolute right-1 top-1/2 -translate-y-1/2 h-9 w-9 grid place-items-center rounded-lg text-muted-foreground hover:bg-muted"><X className="h-4 w-4"/></button>}</div>
+            <Button type="button" variant="outline" aria-expanded={showHistoryFilters} aria-controls="history-filters" onClick={()=>setShowHistoryFilters(v=>!v)} className={'h-11 rounded-xl shrink-0 px-2.5 '+(historyFilterCount?'border-primary text-primary':'')}><SlidersHorizontal className="h-4 w-4 mr-1.5"/> Filter{historyFilterCount>0?' ('+historyFilterCount+')':''}</Button>
+          </div>
+          {showHistoryFilters&&<div id="history-filters" className="rounded-xl border bg-card p-3 space-y-2">
+            <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
+              <Label className="text-xs font-semibold min-w-0 space-y-1"><span className="block">Job</span><div className="relative min-w-0"><select aria-label="History job" value={historyJob} onChange={e=>{setHistoryJob(e.target.value as Task|'all');setShowAll(false);}} className="block min-w-0 w-full max-w-full h-11 appearance-none rounded-lg border border-input bg-background text-foreground pl-2 pr-8 text-base md:text-base dark:[color-scheme:dark]"><option value="all">All jobs</option>{INDIVIDUAL_TASKS.map(([task,label])=><option key={task} value={task}>{label}</option>)}</select><ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"/></div></Label>
+              <Label className="text-xs font-semibold min-w-0 space-y-1"><span className="block">Date</span><div className="relative min-w-0"><select aria-label="History date" value={historyPeriod} onChange={e=>{setHistoryPeriod(e.target.value as HistoryDateFilter);setShowAll(false);}} className="block min-w-0 w-full max-w-full h-11 appearance-none rounded-lg border border-input bg-background text-foreground pl-2 pr-8 text-base md:text-base dark:[color-scheme:dark]"><option value="all">All dates</option><option value="thisMonth">This month</option><option value="lastMonth">Last month</option><option value="last30">Last 30 days</option></select><ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground"/></div></Label>
+            </div>
+          </div>}
+          {historyFiltered&&<div className="flex items-center justify-between gap-2 text-xs text-muted-foreground"><p role="status">{historyResults.length} of {records.length} records{historyJob!=='all'?' · whole bills':''}</p><Button type="button" variant="ghost" size="sm" onClick={clearHistoryFilters} className="h-9 px-2 text-primary text-xs">Clear all</Button></div>}
+        </div>
+        {!historyResults.length&&<p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">{records.length?'No matching service records.':'No service records yet.'}</p>}
+        {historyResults.length>0&&<div className="rounded-2xl border border-border bg-card divide-y divide-border/80">
+        {(showAll?historyResults:historyResults.slice(0,historyLimit)).map(r=>{
           const jobs=recordTasks(r);
           const isFull=jobs.includes('service');
           const included=jobs.filter(t=>t!=='service');
@@ -273,12 +309,13 @@ export default function MaintenancePage() {
             <div className="min-w-0 flex-1"><p className="font-semibold text-sm leading-snug break-words">{isFull?'Full service (previous visit)':jobs.length>1?'Service visit':jobs.map(taskName).join(' + ')}</p>
               {(isFull||jobs.length>1)&&included.length>0&&<p className="mt-1 text-xs leading-relaxed text-foreground/80 break-words">{included.map(taskName).join(' · ')}</p>}
               <p className="mt-1 text-xs text-muted-foreground">{niceDate(r.date)} · {r.odometerEstimated?'≈ ':''}{km(r.odometer)}</p>
+              {historySearch.trim()&&r.notes&&<p className="mt-1 text-xs text-muted-foreground line-clamp-2 break-words">{r.notes}</p>}
             </div>
             <strong className="shrink-0 text-sm font-semibold tabular-nums">{money(r.cost)}</strong><Button size="icon" variant="ghost" className="shrink-0 h-11 w-11 rounded-xl" aria-label="Edit service" disabled={busy||!!error} onClick={()=>openRecord(r.task,r)}><Pencil className="w-4 h-4"/></Button>
           </div>;
         })}
         </div>}
-        {records.length>3&&<Button variant="outline" className="w-full h-11 rounded-xl" onClick={()=>setShowAll(!showAll)}>{showAll?'Show less':'See all history ('+records.length+')'}</Button>}
+        {historyResults.length>historyLimit&&<Button variant="outline" className="w-full h-11 rounded-xl" onClick={()=>setShowAll(!showAll)}>{showAll?'Show less':'See all history ('+historyResults.length+')'}</Button>}
       </section>
     </>}
 

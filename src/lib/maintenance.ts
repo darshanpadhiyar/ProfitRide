@@ -68,7 +68,7 @@ export function calculateDue(data: Maintenance, trips: TripDistance[], today: st
   const dailyKm = averageCalendarKm(data.vehicle, trips, today);
   return INDIVIDUAL_TASKS.flatMap<MaintenanceDue>(([task, label]) => {
     const interval = data.intervals[task];
-    if (!interval || (!interval.km && !interval.days)) return [];
+    if (!isReminderActive(interval)) return [];
     const last = data.records.filter(r => recordTasks(r).includes(task) && r.date <= today)
       .sort((a, b) => b.date.localeCompare(a.date) || b.odometer - a.odometer)[0];
     if (!last) return [{ task, label, last: null, dueKm: null, dueDate: null, kmLeft: null, daysLeft: null, status: 'missing' as const, progress: 0, estimatedKmDate: null }];
@@ -180,12 +180,12 @@ const JOB_SUGGESTIONS: Partial<Record<Task,Interval>> = {
   forkOil:{km:30000,days:730},
 };
 export type RecordIntervalDraft = Partial<Record<Task,Interval>>;
-const hasInterval = (i:Interval|undefined) => !!i && (i.km>0 || i.days>0);
+export const isReminderActive = (i:Interval|undefined) => !!i && (i.km>0 || i.days>0);
 export function recordIntervalChoice(data:Maintenance,task:Task,overrides:RecordIntervalDraft={},allowSuggestions=true) {
   if(task==='service') return {interval:{km:0,days:0},source:'off' as const};
   const current=data.intervals[task] ?? {km:0,days:0};
   if (overrides[task]) return {interval:overrides[task]!,source:'custom' as const};
-  if (hasInterval(current)) return {interval:current,source:'saved' as const};
+  if (isReminderActive(current)) return {interval:current,source:'saved' as const};
   if (allowSuggestions && !data.disabledAutoReminders?.includes(task) && JOB_SUGGESTIONS[task])
     return {interval:JOB_SUGGESTIONS[task]!,source:'suggested' as const};
   return {interval:current,source:'off' as const};
@@ -200,7 +200,7 @@ export function applyRecordIntervals(data:Maintenance,tasks:Task[],overrides:Rec
     const choice=recordIntervalChoice(data,task,overrides,typeof allowSuggestions==='boolean'?allowSuggestions:allowSuggestions.includes(task));
     if(choice.source==='custom'||choice.source==='suggested'){
       intervals[task]={...choice.interval};
-      if(hasInterval(choice.interval)) disabled.delete(task);
+      if(isReminderActive(choice.interval)) disabled.delete(task);
       else disabled.add(task);
     }
   }
@@ -208,4 +208,33 @@ export function applyRecordIntervals(data:Maintenance,tasks:Task[],overrides:Rec
 }
 export function setReminderInterval(data:Maintenance,task:Task,interval:Interval):Maintenance {
   return applyRecordIntervals(data,[task],{[task]:interval},false);
+}
+
+
+// View-only filters: they never change service records, expenses or intervals.
+export function inactiveReminderTasks(data: Maintenance) {
+  return INDIVIDUAL_TASKS.filter(([task])=>!isReminderActive(data.intervals[task]));
+}
+export type HistoryDateFilter = 'all'|'thisMonth'|'lastMonth'|'last30';
+const historyDateFormat=new Intl.DateTimeFormat('en-IN',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+const normalizeSearch=(value:string)=>value.toLowerCase().replace(/,/g,'').replace(/[^\p{L}\p{N}.]+/gu,' ').trim();
+export function filterMaintenanceHistory(records:MaintenanceRecord[],query:string,job:Task|'all',period:HistoryDateFilter,today:string):MaintenanceRecord[]{
+  const terms=normalizeSearch(query).split(/\s+/).filter(Boolean);
+  const month=today.slice(0,7);
+  const currentMonthStart=month+'-01';
+  const lastMonth=addCalendarDays(currentMonthStart,-1).slice(0,7);
+  const days30=addCalendarDays(today,-29);
+  return records.filter(r=>{
+    const jobs=recordTasks(r);
+    if(job!=='all'&&!jobs.includes(job)) return false;
+    if(period==='thisMonth'&&(!r.date.startsWith(month)||r.date>today))return false;
+    if(period==='lastMonth'&&!r.date.startsWith(lastMonth))return false;
+    if(period==='last30'&&(r.date<days30||r.date>today))return false;
+    if(!terms.length)return true;
+    const labels=jobs.map(t=>TASKS.find(([id])=>id===t)?.[1]??'Other');
+    const aliases=[jobs.includes('oil')?'oil change':'',jobs.includes('service')?'previous visit full service':'',jobs.length>1?'service visit':''];
+    const date=Number.isFinite(Date.parse(r.date+'T00:00:00Z'))?historyDateFormat.format(new Date(r.date+'T00:00:00Z')):'';
+    const searchable=normalizeSearch([...labels,...aliases,r.notes??'',r.date,date,String(r.odometer),String(r.cost),Number.isFinite(r.odometer)?r.odometer.toLocaleString('en-IN'):'',Number.isFinite(r.cost)?r.cost.toLocaleString('en-IN'):''].join(' '));
+    return terms.every(term=>searchable.includes(term));
+  }).sort((a,b)=>b.date.localeCompare(a.date)||b.odometer-a.odometer);
 }

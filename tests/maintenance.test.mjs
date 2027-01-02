@@ -249,3 +249,46 @@ test('removed full service is never a new reminder; legacy grouped history and c
   assert.equal(recordIntervalChoice(data,'service').source,'off');
   assert.deepEqual(applyRecordIntervals(data,['service'],{service:{km:2,days:1}}).intervals.service,d.intervals.service);
 });
+
+test('active and inactive reminder filters partition all individual jobs; legacy package absent',async()=>{
+  const {inactiveReminderTasks,INDIVIDUAL_TASKS,setReminderInterval,recordTasks}=await import('../src/lib/maintenance.ts');
+  const d=configuredMaintenance();d.vehicle=vehicle;
+  const active=calculateDue(d,trips,today).map(x=>x.task);
+  const inactive=inactiveReminderTasks(d).map(([task])=>task);
+  assert.deepEqual(active.sort(),['chain','oil']);
+  assert.equal(active.length+inactive.length,INDIVIDUAL_TASKS.length);
+  assert.equal(inactive.includes('service'),false);
+  assert.equal(inactive.includes('airFilter'),true);
+  const next=setReminderInterval(d,'airFilter',{km:18000,days:0});
+  assert.equal(inactiveReminderTasks(next).some(([id])=>id==='airFilter'),false);
+  assert.equal(calculateDue(next,trips,today).find(x=>x.task==='airFilter').status,'missing');
+  const disabled=setReminderInterval(next,'oil',{km:0,days:0});
+  assert.equal(inactiveReminderTasks(disabled).some(([id])=>id==='oil'),true);
+  assert.equal(calculateDue(disabled,trips,today).some(x=>x.task==='oil'),false);
+  assert.deepEqual(disabled.records,d.records);
+});
+test('history search combines jobs, note, dates, formatted meter and costs; grouped records kept once',async()=>{
+  const {filterMaintenanceHistory,maintenanceExpense}=await import('../src/lib/maintenance.ts');
+  const rows=[
+    {...record,key:'group',task:'service',tasks:['service','oil','chain'],date:'2026-12-17',odometer:31800,cost:1500,notes:'Oil and chain at garage',includeInProfit:true},
+    {...record,key:'tyre',task:'tyres',date:'2027-01-01',odometer:32000,cost:250,notes:'rear puncture',includeInProfit:true},
+    {...record,key:'oil',task:'oil',date:'2027-01-02',odometer:32150,cost:450,notes:'fresh oil',includeInProfit:true},
+    {...record,key:'old',task:'chain',date:'2026-11-25',odometer:29000,cost:100,notes:'chain clean'}
+  ];
+  const snapshot=JSON.stringify(rows);
+  const find=(query,job='all',period='all')=>filterMaintenanceHistory(rows,query,job,period,'2027-01-02').map(r=>r.key);
+  assert.deepEqual(find(''),['oil','tyre','group','old']);
+  assert.deepEqual(find('OIL CHANGE'),['oil','group']);
+  assert.deepEqual(find('31,800'),['group']);
+  assert.deepEqual(find('17 Dec 2026'),['group']);
+  assert.deepEqual(find('₹1,500'),['group']);
+  assert.deepEqual(find('rear puncture'),['tyre']);
+  assert.deepEqual(find('full service'),['group']);
+  assert.deepEqual(find('oil','chain','lastMonth'),['group']);
+  assert.deepEqual(find('','oil','thisMonth'),['oil']);
+  assert.deepEqual(find('','all','lastMonth'),['group']);
+  assert.deepEqual(find('','all','last30'),['oil','tyre','group']);
+  assert.deepEqual(find('not found'),[]);
+  assert.equal(JSON.stringify(rows),snapshot);
+  assert.equal(maintenanceExpense(rows),2200);
+});
