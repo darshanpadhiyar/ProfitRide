@@ -132,3 +132,20 @@ test('reading day includes only additional km, supports edits, deletion and lega
   assert.equal(currentOdometer({...split,autoKm:false},logs,'2027-01-02'),3200);
   assert.equal(loggedKmForDate([{date:'2027-01-02T12:00:00Z',distance:'400'},{date:'2027-01-02',distance:-20}],'2027-01-02'),400);
 });
+
+test('full service checklist resets only confirmed jobs and keeps one bill',async()=>{
+  const {maintenanceExpense}=await import('../src/lib/maintenance.ts');
+  const d=configuredMaintenance();d.vehicle=vehicle;
+  const previousOil={...record,key:'oldOil'};
+  const previousChain={...record,key:'oldChain',task:'chain',odometer:34000};
+  const full={...record,key:'full',task:'service',tasks:['service'],date:today,odometer:34800,cost:900,includeInProfit:true};
+  const alone=calculateDue({...d,records:[previousOil,previousChain,full]},trips,today);
+  assert.equal(alone.find(x=>x.task==='oil').last.key,'oldOil');
+  assert.equal(alone.find(x=>x.task==='chain').last.key,'oldChain');
+  const combined={...full,tasks:['service','oil','chain']};
+  const saved=calculateDue({...d,records:[previousOil,previousChain,combined]},trips,today);
+  assert.equal(saved.find(x=>x.task==='oil').dueKm,38800);
+  assert.equal(saved.find(x=>x.task==='chain').dueKm,36800);
+  assert.equal(saved.find(x=>x.task==='service').dueKm,40800);
+  assert.equal(maintenanceExpense([previousOil,previousChain,combined]),900);
+});

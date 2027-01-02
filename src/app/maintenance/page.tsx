@@ -22,6 +22,8 @@ const money = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFraction
 const km = (n: number) => Math.round(n).toLocaleString('en-IN') + ' km';
 const niceDate = (date: string) => date ? new Date(date+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '';
 const taskName = (task: Task) => TASKS.find(([id])=>id===task)?.[1] ?? 'Other';
+// Frequently recorded jobs during a full service, not a required service package.
+const FULL_SERVICE_JOBS: Task[] = ['oil','chain','brakes','airFilter','sparkPlug','tyres'];
 const field = 'h-12 w-full min-w-0 rounded-xl border-border bg-muted/30 text-base shadow-none focus-visible:ring-primary';
 const taskIcon = (task: Task) => task==='oil'?Droplet:task==='chain'?Link2:task==='service'?Wrench:Gauge;
 const statusStyles = { due: {label:'Due now',badge:'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200',bar:'bg-red-500',value:'text-red-700 dark:text-red-300'}, soon: {label:'Due soon',badge:'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200',bar:'bg-amber-500',value:'text-amber-700 dark:text-amber-300'}, ok: {label:'On track',badge:'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200',bar:'bg-emerald-500',value:'text-foreground'}, missing: {label:'Not set',badge:'bg-muted text-muted-foreground',bar:'bg-muted',value:'text-foreground'} } as const;
@@ -65,6 +67,11 @@ export default function MaintenancePage() {
   const visibleDue = showExtraDue ? due : due.filter(i=> CORE_TASKS.includes(i.task) || i.status === 'due' || i.status === 'soon');
   const records = [...data.records].sort((a,b) => b.date.localeCompare(a.date) || b.odometer - a.odometer);
   const monthly = records.filter(r => r.date.startsWith(today.slice(0,7))).reduce((s,r) => s + r.cost, 0);
+  const fullService = record.tasks.includes('service');
+  const activeRecordReminders = record.tasks.filter(task=>data.intervals[task].km>0||data.intervals[task].days>0).length;
+  function toggleJob(id: Task) {
+    setRecord(r=>({...r,tasks:r.tasks.includes(id)?r.tasks.filter(t=>t!==id):[...r.tasks,id]}));
+  }
 
   function openVehicle() {
     const v = data.vehicle;
@@ -73,7 +80,7 @@ export default function MaintenancePage() {
   }
   function openRecord(task?: Task, existing?: MaintenanceRecord, previous = false) {
     setPast(previous); setDetails(previous || !!existing || !data.vehicle?.autoKm);
-    setShowOtherTasks(existing ? recordTasks(existing).some(t=>!CORE_TASKS.includes(t)) : !!task && !CORE_TASKS.includes(task));
+    setShowOtherTasks(existing ? recordTasks(existing).some(t=>recordTasks(existing).includes('service') ? t!=='service'&&!FULL_SERVICE_JOBS.includes(t) : !CORE_TASKS.includes(t)) : !!task && !CORE_TASKS.includes(task));
     setRecord(existing ? { ...existing, tasks: recordTasks(existing), odometer: String(existing.odometer), cost: String(existing.cost), includeInProfit: existing.includeInProfit === true, odometerEstimated: existing.odometerEstimated === true } :
       { key: '', task: task ?? 'oil', tasks: task ? [task] : [], cost: '', notes: '', ...quickRecordDefaults(data.vehicle, entries, today, previous) });
     setMessage(''); setMode('record');
@@ -117,7 +124,7 @@ export default function MaintenancePage() {
     if (record.odometerEstimated && record.date !== today && (!record.key || data.records.find(r=>r.key===record.key)?.date !== record.date)) return setMessage('Enter the meter reading for that past date.');
     const tasks = normalizeTasks(record.tasks);
     if (!tasks.length) return setMessage('Select at least one completed service.');
-    const next: MaintenanceRecord = { ...record, task: tasks[0], tasks, key: record.key || crypto.randomUUID(), odometer: value, cost, notes: record.notes.trim() };
+    const next: MaintenanceRecord = { ...record, task: tasks.includes('service')?'service':tasks[0], tasks, key: record.key || crypto.randomUUID(), odometer: value, cost, notes: record.notes.trim() };
     void submit(() => change(d => {
       if (!d.vehicle) throw new Error('Add your vehicle first.');
       if (record.key && !d.records.some(r => r.key === record.key)) throw new Error('This record no longer exists.');
@@ -225,10 +232,18 @@ export default function MaintenancePage() {
         <div className="flex justify-between items-end gap-2"><h2 id="history-title" className="font-bold text-lg flex items-center gap-2"><History className="h-4 w-4 text-muted-foreground"/> History</h2><span className="text-sm font-medium text-muted-foreground">{money(records.reduce((s,r)=>s+r.cost,0))} total</span></div>
         {!records.length && <p className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">No service records yet.</p>}
         {records.length>0&&<div className="rounded-2xl border border-border bg-card divide-y divide-border/80">
-        {(showAll?records:records.slice(0,3)).map(r=><div key={r.key} className="p-3 flex items-center justify-between gap-2 sm:p-4">
-          <div className="min-w-0 flex-1"><p className="font-semibold text-sm leading-snug break-words">{recordTasks(r).map(taskName).join(' + ')}</p><p className="mt-1 text-xs text-muted-foreground">{niceDate(r.date)} · {r.odometerEstimated?'≈ ':''}{km(r.odometer)}</p></div>
-          <strong className="shrink-0 text-sm font-semibold tabular-nums">{money(r.cost)}</strong><Button size="icon" variant="ghost" className="shrink-0 h-11 w-11 rounded-xl" aria-label="Edit service" disabled={busy||!!error} onClick={()=>openRecord(r.task,r)}><Pencil className="w-4 h-4"/></Button>
-        </div>)}
+        {(showAll?records:records.slice(0,3)).map(r=>{
+          const jobs=recordTasks(r);
+          const isFull=jobs.includes('service');
+          const included=jobs.filter(t=>t!=='service');
+          return <div key={r.key} className="p-3 flex items-center justify-between gap-2 sm:p-4">
+            <div className="min-w-0 flex-1"><p className="font-semibold text-sm leading-snug break-words">{isFull?'Full service':jobs.map(taskName).join(' + ')}</p>
+              {isFull&&included.length>0&&<p className="mt-1 text-xs leading-relaxed text-foreground/80 break-words">{included.map(taskName).join(' · ')}</p>}
+              <p className="mt-1 text-xs text-muted-foreground">{niceDate(r.date)} · {r.odometerEstimated?'≈ ':''}{km(r.odometer)}</p>
+            </div>
+            <strong className="shrink-0 text-sm font-semibold tabular-nums">{money(r.cost)}</strong><Button size="icon" variant="ghost" className="shrink-0 h-11 w-11 rounded-xl" aria-label="Edit service" disabled={busy||!!error} onClick={()=>openRecord(r.task,r)}><Pencil className="w-4 h-4"/></Button>
+          </div>;
+        })}
         </div>}
         {records.length>3&&<Button variant="outline" className="w-full h-11 rounded-xl" onClick={()=>setShowAll(!showAll)}>{showAll?'Show less':'See all history ('+records.length+')'}</Button>}
       </section>
@@ -277,9 +292,30 @@ export default function MaintenancePage() {
           </details>}
         </form>}
         {mode==='record'&&<form onSubmit={saveRecord} className="space-y-4">
-          <fieldset className="space-y-2"><legend className="text-sm font-medium">Jobs completed (select all)</legend>
-            <div className={'grid gap-2 grid-cols-2 '+(!showOtherTasks?'min-[390px]:grid-cols-3':'')}>{TASKS.filter(([id])=>showOtherTasks || CORE_TASKS.includes(id) || record.tasks.includes(id)).map(([id,label])=>{const Icon=taskIcon(id);const selected=record.tasks.includes(id);return <button key={id} type="button" aria-pressed={selected} className={'relative min-w-0 min-h-[76px] rounded-xl border px-2 py-3 text-xs sm:text-sm font-semibold flex flex-col items-center justify-center gap-1.5 text-center leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary '+(selected?'border-primary bg-primary/10 text-primary':'border-border bg-card text-foreground hover:bg-muted/40')} onClick={()=>setRecord(r=>({...r,tasks:r.tasks.includes(id)?r.tasks.filter(t=>t!==id):[...r.tasks,id]}))}><Icon className="h-5 w-5 shrink-0" aria-hidden/><span>{label}</span>{selected&&<Check className="absolute top-1.5 right-1.5 w-3.5 h-3.5" aria-hidden/>}</button>;})}</div>
-            <Button type="button" variant="ghost" size="sm" className="w-full h-10" onClick={()=>setShowOtherTasks(!showOtherTasks)}>{showOtherTasks?'Show fewer jobs':'Other jobs'}</Button>
+          <fieldset className="space-y-2"><legend className="text-sm font-medium">Jobs completed</legend>
+            {!fullService ? <>
+              <div className={'grid gap-2 grid-cols-2 '+(!showOtherTasks?'min-[390px]:grid-cols-3':'')}>{TASKS.filter(([id])=>showOtherTasks || CORE_TASKS.includes(id) || record.tasks.includes(id)).map(([id,label])=>{
+                const Icon=taskIcon(id);const selected=record.tasks.includes(id);
+                return <button key={id} type="button" aria-pressed={selected} className={'relative min-w-0 min-h-[76px] rounded-xl border px-2 py-3 text-xs sm:text-sm font-semibold flex flex-col items-center justify-center gap-1.5 text-center leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary '+(selected?'border-primary bg-primary/10 text-primary':'border-border bg-card text-foreground hover:bg-muted/40')} onClick={()=>toggleJob(id)}><Icon className="h-5 w-5 shrink-0" aria-hidden/><span>{label}</span>{selected&&<Check className="absolute top-1.5 right-1.5 w-3.5 h-3.5" aria-hidden/>}</button>;
+              })}</div>
+              <Button type="button" variant="ghost" size="sm" className="w-full h-10" onClick={()=>setShowOtherTasks(!showOtherTasks)}>{showOtherTasks?'Show fewer jobs':'Other jobs'}</Button>
+            </> : <div className="rounded-2xl border border-primary/25 bg-primary/5 p-3 space-y-3">
+              <button type="button" aria-pressed="true" aria-label="Full service" onClick={()=>toggleJob('service')} className="flex items-center w-full gap-3 p-2.5 rounded-xl border border-primary/40 bg-primary/10 text-left">
+                <div className="h-9 w-9 rounded-lg bg-primary/15 grid place-items-center shrink-0 text-primary"><Wrench className="h-5 w-5"/></div>
+                <div className="flex-1 min-w-0"><p className="text-sm font-bold">Full service</p><p className="text-xs text-muted-foreground">Selected · tap to remove</p></div><Check className="h-5 w-5 shrink-0 text-primary"/>
+              </button>
+              <div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold">What was done?</p><p className="text-xs text-muted-foreground mt-0.5">Tick only completed jobs.</p></div>
+                <Button type="button" size="sm" variant="outline" disabled={record.tasks.includes('oil')&&record.tasks.includes('chain')} className="h-10 shrink-0 px-2 text-xs rounded-lg" onClick={()=>setRecord(r=>({...r,tasks:normalizeTasks([...r.tasks,'oil','chain'])}))}><Plus className="h-3.5 w-3.5 mr-1"/> Oil + chain</Button>
+              </div>
+              <div className="grid grid-cols-2 gap-2">{(showOtherTasks?TASKS.map(([id])=>id).filter(id=>id!=='service'):[...FULL_SERVICE_JOBS,...record.tasks.filter(t=>t!=='service'&&!FULL_SERVICE_JOBS.includes(t))]).map(id=>{
+                const selected=record.tasks.includes(id);
+                return <button type="button" key={id} role="checkbox" aria-checked={selected} onClick={()=>toggleJob(id)} className={'min-w-0 min-h-12 rounded-xl border p-2 flex items-center gap-2 text-left text-xs font-semibold leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-primary '+(selected?'border-primary bg-primary/10 text-foreground':'border-border bg-card text-muted-foreground hover:border-primary/50')}>
+                  <span className={'flex h-4 w-4 shrink-0 items-center justify-center rounded border '+(selected?'border-primary bg-primary text-slate-950':'border-muted-foreground/50 bg-background')}>{selected&&<Check className="h-3 w-3"/>}</span><span className="min-w-0 break-words">{taskName(id)}</span>
+                </button>;
+              })}</div>
+              <Button type="button" variant="ghost" size="sm" className="w-full h-10 justify-between rounded-xl" onClick={()=>setShowOtherTasks(!showOtherTasks)}>{showOtherTasks?'Show fewer jobs':'More jobs'}<ChevronDown className={'h-4 w-4 '+(showOtherTasks?'rotate-180':'')}/></Button>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground"><Check className="h-4 w-4 shrink-0 text-emerald-500"/>{record.tasks.length} selected · one service bill</div>
+            </div>}
           </fieldset>
           <Label className="block space-y-2"><span className="block">Total bill (₹){past?' · optional':''}</span><Input className={field+" h-14 text-2xl font-bold tabular-nums"} inputMode="decimal" type="number" min="0" step="0.01" placeholder="0" required={!past} value={record.cost} onChange={e=>setRecord({...record,cost:e.target.value})}/></Label>
           {!details&&<div className="rounded-xl border bg-muted/30 p-3 flex justify-between items-center gap-2 text-sm"><div className="min-w-0 space-y-1"><p className="font-medium flex items-center gap-2"><CalendarDays className="h-4 w-4 text-muted-foreground shrink-0"/>{niceDate(record.date)}</p><p className="text-xs text-muted-foreground flex items-center gap-2"><Gauge className="h-4 w-4 shrink-0"/>{record.odometerEstimated?'Estimated: ':''}{km(num(record.odometer))}</p></div><Button type="button" size="sm" variant="ghost" className="h-11 shrink-0 rounded-xl" onClick={()=>setDetails(true)}>Edit details</Button></div>}
@@ -292,7 +328,7 @@ export default function MaintenancePage() {
             <Label className="block space-y-1">Notes (optional)<Textarea maxLength={500} value={record.notes} onChange={e=>setRecord({...record,notes:e.target.value})}/></Label>
             {record.key&&<Button type="button" variant="ghost" disabled={busy} className="w-full text-destructive" onClick={()=>{if(window.confirm('Delete this record? The next reminder and included profit cost will recalculate.'))void submit(()=>change(d=>({...d,records:d.records.filter(r=>r.key!==record.key)})),'Record deleted.');}}><Trash2 className="w-4 h-4 mr-2"/> Delete record</Button>}
           </div>}
-          <p className="text-xs text-muted-foreground">One bill only. Each selected job resets its own reminder.</p>
+          <div className="rounded-xl bg-muted/40 p-3 flex items-start gap-2 text-xs"><Bell className="h-4 w-4 mt-0.5 shrink-0 text-primary"/><div><p className="font-semibold">{activeRecordReminders} active {activeRecordReminders===1?'reminder':'reminders'} will reset</p><p className="mt-1 text-muted-foreground">One bill only. Selected jobs without a reminder are still saved to history.</p></div></div>
           <Button type="submit" disabled={busy} className="w-full h-12 rounded-xl text-base font-semibold text-slate-950">{busy?'Saving…':record.key?'Save changes':'Save service'}</Button>
         </form>}
         {mode==='interval'&&!intervalEditing&&<div className="space-y-4">
