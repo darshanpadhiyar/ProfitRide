@@ -14,3 +14,6 @@ The existing owner-only /users/{uid}/userProfile/vehicleMaintenance document sto
 
 ## Tests
 Run `node --test tests/maintenance.test.mjs` with Node 22+ (native TypeScript support).
+
+## Quick entry
+The normal flow is Add service (or Done), choose the service, enter cost, Save. Date defaults to today and km defaults to the current estimate, which is explicitly labelled and stored as estimated until corrected in Edit. For older history, use Set last and enter the actual known date and meter. Advance settings, notes, calendar exports and delete controls remain available without cluttering the normal entry.

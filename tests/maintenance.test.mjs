@@ -57,3 +57,10 @@ test('only explicitly included, in-range service costs are deducted; edits and d
   assert.equal(maintenanceExpense([{...records[0],cost:500}]),500);
   assert.equal(maintenanceExpense(records.slice(1)),200);
 });
+
+test('quick service defaults to today and labelled estimated km, while history stays manual', async()=>{
+  const {quickRecordDefaults}=await import('../src/lib/maintenance.ts');
+  assert.deepEqual(quickRecordDefaults(vehicle,trips,today),{date:today,odometer:'34800',odometerEstimated:true,includeInProfit:true});
+  assert.deepEqual(quickRecordDefaults(vehicle,trips,today,true),{date:'',odometer:'',odometerEstimated:false,includeInProfit:false});
+  assert.equal(quickRecordDefaults({...vehicle,autoKm:false},trips,today).odometer,'');
+});

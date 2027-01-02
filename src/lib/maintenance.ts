@@ -8,7 +8,7 @@ export type Task = typeof TASKS[number][0];
 export type Interval = { km: number; days: number };
 export type Vehicle = { name: string; odometer: number; readingDate: string; autoKm: boolean };
 export type MaintenanceRecord = {
-  key: string; task: Task; date: string; odometer: number; cost: number; notes: string; includeInProfit?: boolean;
+  key: string; task: Task; date: string; odometer: number; cost: number; notes: string; includeInProfit?: boolean; odometerEstimated?: boolean;
 };
 export type Maintenance = { vehicle: Vehicle | null; intervals: Record<Task, Interval>; records: MaintenanceRecord[] };
 export type TripDistance = { date: string; distance: number };
@@ -96,4 +96,16 @@ export function averageCalendarKm(vehicle: Vehicle, trips: TripDistance[], today
 export function maintenanceExpense(records: MaintenanceRecord[], from?: string, to?: string): number {
   return records.reduce((total, r) => total + (r.includeInProfit === true && Number.isFinite(r.cost) && r.cost >= 0 &&
     (!from || r.date >= from) && (!to || r.date <= to) ? r.cost : 0), 0);
+}
+
+// Quick logging uses a labelled estimate for today's service. A historical
+// record or a bike without automatic mileage must use the actual saved input.
+export function quickRecordDefaults(vehicle: Vehicle | null, trips: TripDistance[], today: string, previous = false) {
+  const canEstimate = !previous && !!vehicle?.autoKm;
+  return {
+    date: previous ? '' : today,
+    odometer: canEstimate && vehicle ? String(Math.round(currentOdometer(vehicle,trips,today))) : '',
+    odometerEstimated: canEstimate,
+    includeInProfit: !previous,
+  };
 }
