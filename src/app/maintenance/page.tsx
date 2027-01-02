@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Wrench, Plus, CalendarDays, Pencil, Trash2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock, Bell, ArrowLeft } from 'lucide-react';
-import { calculateDue, prioritizeServices, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
+import { calculateDue, prioritizeServices, serviceJobStatus, smartServicePlan, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
 
 const num = (value: string) => value.trim() === '' ? NaN : Number(value);
 const validNumber = (value: number, max: number) => Number.isFinite(value) && value >= 0 && value <= max;
@@ -60,6 +60,7 @@ export default function MaintenancePage() {
   const readingDayLogged = data.vehicle ? loggedKmForDate(entries,data.vehicle.readingDate) : 0;
   const readingDayExcluded = data.vehicle?.autoKm && readingDayLogged > 0 ? readingDayLogged-readingDayAdditionalKm(data.vehicle,entries) : 0;
   const due = prioritizeServices(calculateDue(data, entries, today));
+  const plan = smartServicePlan(due);
   const urgentCount = due.filter(i=>i.status === 'due').length;
   const soonCount = due.filter(i=>i.status === 'soon').length;
   const missingCore = due.filter(i=>CORE_TASKS.includes(i.task) && i.status === 'missing').length;
@@ -69,6 +70,9 @@ export default function MaintenancePage() {
   const monthly = records.filter(r => r.date.startsWith(today.slice(0,7))).reduce((s,r) => s + r.cost, 0);
   const fullService = record.tasks.includes('service');
   const activeRecordReminders = record.tasks.filter(task=>data.intervals[task].km>0||data.intervals[task].days>0).length;
+  const visitMeter = record.odometer.trim() && Number.isFinite(num(record.odometer)) && num(record.odometer)>=0 ? num(record.odometer) : null;
+  const visitStatus = (task: Task) => serviceJobStatus(data,task,record.date,visitMeter,record.key);
+  const dueJobs = FULL_SERVICE_JOBS.filter(task=>visitStatus(task).status==='due'&&!record.tasks.includes(task));
   function toggleJob(id: Task) {
     setRecord(r=>({...r,tasks:r.tasks.includes(id)?r.tasks.filter(t=>t!==id):[...r.tasks,id]}));
   }
@@ -197,6 +201,11 @@ export default function MaintenancePage() {
           <Button variant="outline" size="sm" className="h-11 shrink-0 rounded-xl" onClick={()=>openRecord(undefined,undefined,true)} disabled={busy||!!error}>Add past</Button>
         </div>}
         {due.length===0 && <Card className="rounded-2xl border border-dashed bg-card"><CardContent className="p-4 flex flex-col gap-3"><div className="flex gap-3 items-center"><div className="rounded-xl bg-primary/10 p-3 text-primary"><Bell className="h-5 w-5"/></div><div><p className="font-semibold text-sm">Set your service reminders</p><p className="text-xs text-muted-foreground mt-1">Choose your own distance or day limits. We'll track them from your records.</p></div></div><Button className="h-11 rounded-xl" onClick={()=>openInterval()} disabled={busy||!!error}>Set reminders <ChevronRight className="ml-1 h-4 w-4"/></Button></CardContent></Card>}
+        {plan&&<div className="rounded-2xl border border-primary/30 bg-primary/5 p-3 sm:p-4 space-y-3">
+          <div className="flex gap-3 items-start"><div className="h-10 w-10 rounded-xl bg-primary/15 text-primary grid place-items-center shrink-0"><Wrench className="h-5 w-5"/></div><div className="min-w-0"><p className="text-sm font-bold">Smart service planning</p><p className="text-xs leading-relaxed text-muted-foreground mt-1">Consider one visit for oil and full service. Keep the earlier due limit; only log work actually done.</p></div></div>
+          <div className="grid grid-cols-2 gap-2">{[plan.oil,plan.service].map(item=><div key={item.task} className="rounded-xl border bg-card p-2.5 min-w-0"><p className="text-xs font-semibold">{item.label}</p><p className="text-sm font-bold tabular-nums mt-1">{item.status==='due'?'Due now':item.dueKm!==null?'At '+km(item.dueKm):item.dueDate?niceDate(item.dueDate):'Check reminder'}</p>{item.dueDate&&item.dueKm!==null&&<p className="text-[11px] text-muted-foreground">By {niceDate(item.dueDate)}</p>}</div>)}</div>
+          <div className="grid grid-cols-2 gap-2"><Button type="button" variant="outline" className="h-11 rounded-xl px-2 text-xs sm:text-sm" disabled={busy||!!error} onClick={()=>openRecord('oil')}>Log oil only</Button><Button type="button" className="h-11 rounded-xl px-2 text-xs sm:text-sm" disabled={busy||!!error} onClick={()=>openRecord('service')}>Log full service</Button></div>
+        </div>}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {visibleDue.map(item => {
           const remaining = item.kmLeft === null ? '' : item.kmLeft < 0 ? km(Math.abs(item.kmLeft))+' overdue' : item.kmLeft===0 ? 'Due now' : km(item.kmLeft)+' left';
@@ -304,15 +313,25 @@ export default function MaintenancePage() {
                 <div className="h-9 w-9 rounded-lg bg-primary/15 grid place-items-center shrink-0 text-primary"><Wrench className="h-5 w-5"/></div>
                 <div className="flex-1 min-w-0"><p className="text-sm font-bold">Full service</p><p className="text-xs text-muted-foreground">Selected · tap to remove</p></div><Check className="h-5 w-5 shrink-0 text-primary"/>
               </button>
-              <div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold">What was done?</p><p className="text-xs text-muted-foreground mt-0.5">Tick only completed jobs.</p></div>
-                <Button type="button" size="sm" variant="outline" disabled={record.tasks.includes('oil')&&record.tasks.includes('chain')} className="h-10 shrink-0 px-2 text-xs rounded-lg" onClick={()=>setRecord(r=>({...r,tasks:normalizeTasks([...r.tasks,'oil','chain'])}))}><Plus className="h-3.5 w-3.5 mr-1"/> Oil + chain</Button>
+              <div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold">What was done?</p><p className="text-xs text-muted-foreground mt-0.5">Tick only jobs done this visit.</p></div>
+                <Button type="button" size="sm" variant="outline" disabled={!dueJobs.length} className="h-10 shrink-0 px-2 text-xs rounded-lg" onClick={()=>setRecord(r=>({...r,tasks:normalizeTasks([...r.tasks,...dueJobs])}))}><Plus className="h-3.5 w-3.5 mr-1"/> Select due</Button>
               </div>
-              <div className="grid grid-cols-2 gap-2">{(showOtherTasks?TASKS.map(([id])=>id).filter(id=>id!=='service'):[...FULL_SERVICE_JOBS,...record.tasks.filter(t=>t!=='service'&&!FULL_SERVICE_JOBS.includes(t))]).map(id=>{
+              <div className="space-y-2">{(showOtherTasks?TASKS.map(([id])=>id).filter(id=>id!=='service'):normalizeTasks(['oil','chain',...FULL_SERVICE_JOBS.filter(t=>visitStatus(t).status==='due'||visitStatus(t).status==='soon'),...record.tasks.filter(t=>t!=='service')])).map(id=>{
                 const selected=record.tasks.includes(id);
-                return <button type="button" key={id} role="checkbox" aria-checked={selected} onClick={()=>toggleJob(id)} className={'min-w-0 min-h-12 rounded-xl border p-2 flex items-center gap-2 text-left text-xs font-semibold leading-snug transition-colors focus-visible:ring-2 focus-visible:ring-primary '+(selected?'border-primary bg-primary/10 text-foreground':'border-border bg-card text-muted-foreground hover:border-primary/50')}>
-                  <span className={'flex h-4 w-4 shrink-0 items-center justify-center rounded border '+(selected?'border-primary bg-primary text-slate-950':'border-muted-foreground/50 bg-background')}>{selected&&<Check className="h-3 w-3"/>}</span><span className="min-w-0 break-words">{taskName(id)}</span>
+                const previous=visitStatus(id);
+                const remaining = [previous.kmLeft!==null&&previous.kmLeft>0?km(previous.kmLeft)+' left':'',previous.daysLeft!==null&&previous.daysLeft>0?previous.daysLeft+' days left':''].filter(Boolean).join(' · ');
+                const statusLabel = previous.status==='ok'?'Already serviced · not due':previous.status==='due'?'Due':previous.status==='soon'?'Due soon':previous.status==='untracked'?'Reminder off':previous.status==='unknown'?'Check meter':'No previous record';
+                const badgeColor = previous.status==='ok'?'text-emerald-700 dark:text-emerald-300':previous.status==='due'?'text-red-700 dark:text-red-300':previous.status==='soon'?'text-amber-700 dark:text-amber-300':'text-muted-foreground';
+                return <button type="button" key={id} role="checkbox" aria-label={taskName(id)} aria-checked={selected} onClick={()=>toggleJob(id)} className={'w-full min-w-0 rounded-xl border p-2.5 flex items-start gap-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-primary '+(selected?'border-primary bg-primary/10':'border-border bg-card hover:border-primary/50')}>
+                  <span className={'mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border '+(selected?'border-primary bg-primary text-slate-950':'border-muted-foreground/50 bg-background')}>{selected&&<Check className="h-3.5 w-3.5"/>}</span>
+                  <span className="flex-1 min-w-0 space-y-1"><span className="block text-sm font-semibold break-words">{taskName(id)}</span>
+                    {previous.last&&<span className="block text-xs text-muted-foreground leading-snug">Last: {niceDate(previous.last.date)} · {previous.last.odometerEstimated?'≈ ':''}{km(previous.last.odometer)}</span>}
+                    <span className={'flex flex-wrap items-center gap-x-1 text-xs font-medium leading-snug '+badgeColor}>{previous.status==='ok'&&<Check className="h-3.5 w-3.5 shrink-0" aria-hidden/>}{statusLabel}{remaining&&previous.status!=='due'&&<span className="font-normal">· {remaining}</span>}</span>
+                    {selected&&<span className="block text-xs font-semibold text-primary">Done this visit · save new record</span>}
+                  </span>
                 </button>;
               })}</div>
+              <p className="text-xs text-muted-foreground leading-relaxed">Green check = previous job recorded and not due. Leave it unticked unless repeated today. Ask your mechanic if the job is needed.</p>
               <Button type="button" variant="ghost" size="sm" className="w-full h-10 justify-between rounded-xl" onClick={()=>setShowOtherTasks(!showOtherTasks)}>{showOtherTasks?'Show fewer jobs':'More jobs'}<ChevronDown className={'h-4 w-4 '+(showOtherTasks?'rotate-180':'')}/></Button>
               <div className="flex items-center gap-2 text-xs text-muted-foreground"><Check className="h-4 w-4 shrink-0 text-emerald-500"/>{record.tasks.length} selected · one service bill</div>
             </div>}

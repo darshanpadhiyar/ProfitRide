@@ -151,3 +151,36 @@ export function recordTasks(record: Pick<MaintenanceRecord,'task'|'tasks'>): Tas
   const selected = normalizeTasks(Array.isArray(record.tasks) ? record.tasks : []);
   return selected.length ? selected : normalizeTasks([record.task]);
 }
+
+// A previous job is evidence, not a checked box for work done on this visit.
+// Use the visit's actual date/meter, not today's reading when editing history.
+export function serviceJobStatus(data: Maintenance, task: Task, date: string, odometer: number | null, excludeKey = '') {
+  const interval = data.intervals[task];
+  const active = !!(interval?.km || interval?.days);
+  const last = data.records.filter(r => r.key !== excludeKey && recordTasks(r).includes(task) &&
+    !!date && (r.date < date || (r.date === date && (odometer === null || r.odometer <= odometer))))
+    .sort((a,b)=>b.date.localeCompare(a.date)||b.odometer-a.odometer)[0] ?? null;
+  const kmLeft = last && interval?.km > 0 && odometer !== null && odometer >= last.odometer ? last.odometer + interval.km - odometer : null;
+  const daysLeft = last && interval?.days > 0 ? daysBetween(date,addCalendarDays(last.date,interval.days)) : null;
+  const status = !last ? 'missing' : !active ? 'untracked' :
+    (kmLeft !== null && kmLeft <= 0) || (daysLeft !== null && daysLeft <= 0) ? 'due' :
+    (interval.km > 0 && kmLeft === null) ? 'unknown' :
+    (kmLeft !== null && kmLeft <= Math.min(500,interval.km * 0.2)) || (daysLeft !== null && daysLeft <= 7) ? 'soon' : 'ok';
+  return { last, kmLeft, daysLeft, status };
+}
+
+// An optional earlier combined visit, never a rescheduling rule. No changes
+// to configured intervals or deadlines. If oil comes later, its own reminder
+// stays independent; the checklist shows that it may already be up to date.
+export function smartServicePlan(items: MaintenanceDue[]) {
+  const oil = items.find(i=>i.task==='oil');
+  const service = items.find(i=>i.task==='service');
+  if (!oil?.last || !service?.last) return null;
+  const kmGap = oil.dueKm!==null && service.dueKm!==null ? service.dueKm-oil.dueKm : null;
+  const dateGap = oil.dueDate && service.dueDate ? daysBetween(oil.dueDate,service.dueDate) : null;
+  const bothNear = (oil.status==='due'||oil.status==='soon') && (service.status==='due'||service.status==='soon');
+  // 2,000 km / 14 days are suggestion windows only, not service intervals.
+  const similarTargets = kmGap!==null ? kmGap>=0 && kmGap<=2000 : dateGap!==null && dateGap>=0 && dateGap<=14;
+  if (!bothNear && !similarTargets) return null;
+  return {oil, service};
+}

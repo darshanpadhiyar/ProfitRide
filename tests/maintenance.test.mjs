@@ -149,3 +149,44 @@ test('full service checklist resets only confirmed jobs and keeps one bill',asyn
   assert.equal(saved.find(x=>x.task==='service').dueKm,40800);
   assert.equal(maintenanceExpense([previousOil,previousChain,combined]),900);
 });
+
+test('smart service: separate oil change is recognized at later full service, without resetting oil',async()=>{
+  const {serviceJobStatus,smartServicePlan}=await import('../src/lib/maintenance.ts');
+  const d=configuredMaintenance();
+  d.vehicle={name:'Delivery vehicle',odometer:32150,readingDate:today,autoKm:false};
+  const last={...record,key:'visit',task:'service',tasks:['oil','service','chain'],odometer:31800,date:'2026-12-18'};
+  d.records=[last];
+  const plan=smartServicePlan(calculateDue(d,[],today));
+  assert.equal(plan.oil.dueKm,35800);
+  assert.equal(plan.service.dueKm,37800);
+  const oilOnly={...record,key:'oil-only',odometer:35800,date:'2027-01-22',includeInProfit:true};
+  const visitDate='2027-02-01';
+  const after={...d,vehicle:{...d.vehicle,odometer:37800,readingDate:visitDate},records:[last,oilOnly]};
+  const job=serviceJobStatus(after,'oil',visitDate,37800);
+  assert.equal(job.status,'ok');
+  assert.equal(job.last.key,'oil-only');
+  assert.equal(job.kmLeft,2000);
+  assert.equal(smartServicePlan(calculateDue(after,[],visitDate)),null);
+  const full={...record,key:'full',task:'service',tasks:['service'],date:visitDate,odometer:37800,cost:700};
+  const saved=calculateDue({...after,records:[last,oilOnly,full]},[],visitDate);
+  assert.equal(saved.find(i=>i.task==='oil').dueKm,39800);
+  assert.equal(saved.find(i=>i.task==='service').dueKm,43800);
+  assert.equal(serviceJobStatus({...after,records:[last,oilOnly,full]},'service',visitDate,37800,'full').last.key,'visit');
+  assert.equal(serviceJobStatus(after,'oil',visitDate,37800,'oil-only').status,'due');
+});
+test('visit checklist respects actual date, actual meter, unknown and disabled reminders',async()=>{
+  const {serviceJobStatus}=await import('../src/lib/maintenance.ts');
+  const d=configuredMaintenance();
+  const prior={...record,date:'2027-01-01',odometer:1000};
+  const later={...record,key:'later',date:'2027-01-05',odometer:2000};
+  const sameDayLater={...record,key:'same',date:'2027-01-04',odometer:4000};
+  const data={...d,records:[prior,later,sameDayLater]};
+  const job=serviceJobStatus(data,'oil','2027-01-04',1500);
+  assert.equal(job.last.key,prior.key);
+  assert.equal(job.status,'ok');
+  assert.equal(serviceJobStatus(data,'oil','2027-01-04',null).status,'unknown');
+  assert.equal(serviceJobStatus(data,'oil','2027-01-04',900).status,'unknown');
+  assert.equal(serviceJobStatus(data,'chain','2027-01-04',1500).status,'missing');
+  assert.equal(serviceJobStatus({...data,intervals:{...data.intervals,oil:{km:0,days:0}}},'oil','2027-01-04',1500).status,'untracked');
+  assert.equal(serviceJobStatus({...data,intervals:{...data.intervals,oil:{km:4000,days:2}}},'oil','2027-01-04',1500).status,'due');
+});
