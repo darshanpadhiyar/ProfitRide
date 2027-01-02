@@ -12,8 +12,8 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
-import { Wrench, Plus, CalendarDays, Pencil, Trash2, Settings2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock } from 'lucide-react';
-import { calculateDue, prioritizeServices, nextServiceDate, calendarEvent, currentOdometer, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, PASSION_PLUS_MANUAL, applyPassionPlusPreset, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
+import { Wrench, Plus, CalendarDays, Pencil, Trash2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock, Bell, ArrowLeft } from 'lucide-react';
+import { calculateDue, prioritizeServices, nextServiceDate, calendarEvent, currentOdometer, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
 
 const num = (value: string) => value.trim() === '' ? NaN : Number(value);
 const validNumber = (value: number, max: number) => Number.isFinite(value) && value >= 0 && value <= max;
@@ -22,7 +22,6 @@ const km = (n: number) => Math.round(n).toLocaleString('en-IN') + ' km';
 const niceDate = (date: string) => date ? new Date(date+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '';
 const taskName = (task: Task) => TASKS.find(([id])=>id===task)?.[1] ?? 'Other';
 const field = 'h-12 w-full min-w-0 rounded-xl border-border bg-muted/30 text-base shadow-none focus-visible:ring-primary';
-const selectClass = 'w-full h-12 rounded-xl border border-border bg-background px-3 text-base';
 const taskIcon = (task: Task) => task==='oil'?Droplet:task==='chain'?Link2:task==='service'?Wrench:Gauge;
 const statusStyles = { due: {label:'Due now',badge:'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200',bar:'bg-red-500',value:'text-red-700 dark:text-red-300'}, soon: {label:'Due soon',badge:'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200',bar:'bg-amber-500',value:'text-amber-700 dark:text-amber-300'}, ok: {label:'On track',badge:'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200',bar:'bg-emerald-500',value:'text-foreground'}, missing: {label:'Not set',badge:'bg-muted text-muted-foreground',bar:'bg-muted',value:'text-foreground'} } as const;
 type RecordForm = { key: string; task: Task; tasks: Task[]; date: string; odometer: string; cost: string; notes: string; includeInProfit: boolean; odometerEstimated: boolean };
@@ -40,7 +39,8 @@ export default function MaintenancePage() {
   const [showAll, setShowAll] = useState(false);
   const [showExtraDue, setShowExtraDue] = useState(false);
   const [showOtherTasks, setShowOtherTasks] = useState(false);
-  const [vehiclePreset, setVehiclePreset] = useState(true);
+  const [intervalEditing, setIntervalEditing] = useState(false);
+  const [showOtherReminders, setShowOtherReminders] = useState(false);
   const [past, setPast] = useState(false);
   const [vehicle, setVehicle] = useState({ name: '', odometer: '', readingDate: '', autoKm: true });
   const [record, setRecord] = useState<RecordForm>({ key: '', task: 'oil', tasks: ['oil'], date: '', odometer: '', cost: '', notes: '', includeInProfit: true, odometerEstimated: true });
@@ -61,8 +61,8 @@ export default function MaintenancePage() {
 
   function openVehicle() {
     const v = data.vehicle;
-    setVehicle({ name: v?.name ?? 'Hero Passion Plus', odometer: v ? String(v.odometer) : '', readingDate: v?.readingDate ?? today, autoKm: v?.autoKm ?? true });
-    setVehiclePreset(!v); setDetails(false); setMessage(''); setMode('vehicle');
+    setVehicle({ name: v?.name ?? 'My bike', odometer: v ? String(v.odometer) : '', readingDate: v?.readingDate ?? today, autoKm: v?.autoKm ?? true });
+    setDetails(false); setMessage(''); setMode('vehicle');
   }
   function openRecord(task?: Task, existing?: MaintenanceRecord, previous = false) {
     setPast(previous); setDetails(previous || !!existing || !data.vehicle?.autoKm);
@@ -71,15 +71,23 @@ export default function MaintenancePage() {
       { key: '', task: task ?? 'oil', tasks: task ? [task] : [], cost: '', notes: '', ...quickRecordDefaults(data.vehicle, entries, today, previous) });
     setMessage(''); setMode('record');
   }
-  function openInterval(task: Task = 'oil') {
-    const i = data.intervals[task];
-    setInterval({ task, km: String(i.km), days: String(i.days) });
+  function openInterval(task?: Task) {
+    setIntervalEditing(!!task);
+    if (task) {
+      const i = data.intervals[task];
+      setInterval({ task, km: i.km ? String(i.km) : '', days: i.days ? String(i.days) : '' });
+    } else setShowOtherReminders(false);
     setMessage(''); setMode('interval');
   }
-  async function submit(action: () => Promise<void>, success: string) {
+  async function submit(action: () => Promise<void>, success: string, stayInSettings = false) {
     if (busy) return;
     setBusy(true); setMessage('');
-    try { await action(); setMode(null); setMessage(success); }
+    try {
+      await action();
+      if (stayInSettings) setIntervalEditing(false);
+      else setMode(null);
+      setMessage(success);
+    }
     catch { setMessage('Could not save. Check your connection and try again.'); }
     finally { setBusy(false); }
   }
@@ -89,7 +97,7 @@ export default function MaintenancePage() {
     if (!vehicle.name.trim() || !validNumber(value, 10000000) || !vehicle.readingDate || vehicle.readingDate > today)
       return setMessage('Enter your actual bike meter reading and a valid date.');
     const next: Vehicle = { ...vehicle, name: vehicle.name.trim(), odometer: value };
-    void submit(() => change(d => ({ ...(!d.vehicle && vehiclePreset ? applyPassionPlusPreset(d) : d), vehicle: next })), 'Bike saved.');
+    void submit(() => change(d => ({ ...d, vehicle: next })), 'Bike saved.');
   }
   function saveRecord(e: FormEvent) {
     e.preventDefault();
@@ -113,7 +121,8 @@ export default function MaintenancePage() {
     const next: Interval = { km: num(interval.km || '0'), days: num(interval.days || '0') };
     if (!validNumber(next.km, 1000000) || !validNumber(next.days, 36500) || !Number.isInteger(next.days) || !Number.isInteger(next.km))
       return setMessage('Use whole, non-negative numbers for km and days.');
-    void submit(() => change(d => ({ ...d, intervals: { ...d.intervals, [interval.task]: next } })), 'Reminder updated.');
+    if (!next.km && !next.days) return setMessage('Enter a distance or time limit. To disable an existing reminder, use Turn off reminder.');
+    void submit(() => change(d => ({ ...d, intervals: { ...d.intervals, [interval.task]: next } })), 'Reminder saved.', true);
   }
   function downloadCalendar(label: string, date: string, task: Task, key: string) {
     const url = URL.createObjectURL(new Blob([calendarEvent(label, date, task + '-' + key)], { type: 'text/calendar;charset=utf-8' }));
@@ -131,14 +140,14 @@ export default function MaintenancePage() {
         <div className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground"><Bike className="h-4 w-4 text-primary" aria-hidden/> MY VEHICLE</div>
         <h1 className="mt-1 text-3xl sm:text-4xl font-bold tracking-tight">Bike Service</h1>
       </div>
-      {data.vehicle && <Button variant="outline" size="icon" className="h-11 w-11 shrink-0 rounded-xl bg-card shadow-sm" aria-label="Reminder settings" onClick={()=>openInterval()} disabled={busy||!!error}><Settings2 className="w-5 h-5"/></Button>}
+      {data.vehicle && <Button variant="outline" size="sm" className="h-11 w-11 min-[390px]:w-auto shrink-0 rounded-xl bg-card shadow-sm p-0 min-[390px]:px-3" aria-label="Reminder settings" onClick={()=>openInterval()} disabled={busy||!!error}><Bell className="w-5 h-5"/><span className="hidden min-[390px]:inline ml-2">Reminders</span></Button>}
     </header>
     {error && <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
     {message && !mode && <p role="status" className="flex items-start gap-2 rounded-xl border bg-card p-3 text-sm"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-500"/>{message}</p>}
     {!data.vehicle ? <Card className="rounded-3xl overflow-hidden border-primary/20 bg-card shadow-sm"><CardContent className="p-5 sm:p-6 space-y-4">
       <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><Bike className="w-8 h-8"/></div>
       <div className="space-y-1"><h2 className="font-bold text-xl">Set up your bike once</h2><p className="text-sm text-muted-foreground">Your trip logs update your km. We calculate when maintenance is due.</p></div>
-      <div className="rounded-xl border border-border bg-muted/30 p-3 flex items-center justify-between gap-2"><div><p className="font-semibold">Hero Passion Plus</p><p className="text-xs text-muted-foreground">Delivery service preset ready</p></div><Check className="h-5 w-5 text-emerald-500 shrink-0"/></div>
+      <div className="rounded-xl border border-border bg-muted/30 p-3 flex items-center gap-3"><Bell className="w-5 h-5 text-primary shrink-0"/><p className="text-sm text-muted-foreground">Choose your own service reminders for any bike.</p></div>
       <Button className="w-full h-12 rounded-xl text-base font-semibold" disabled={!!error||busy} onClick={openVehicle}>Set up bike <ChevronRight className="w-5 h-5 ml-1"/></Button>
     </CardContent></Card> : <>
       <section className="space-y-3">
@@ -169,7 +178,7 @@ export default function MaintenancePage() {
           <div className="min-w-0 flex-1"><p className="text-sm font-semibold">Add your last service</p><p className="mt-1 text-xs text-muted-foreground">One entry for all jobs from the same visit.</p></div>
           <Button variant="outline" size="sm" className="h-11 shrink-0 rounded-xl" onClick={()=>openRecord(undefined,undefined,true)} disabled={busy||!!error}>Add past</Button>
         </div>}
-        {due.length===0 && <p className="rounded-xl border bg-card p-4 text-sm text-muted-foreground">No reminders. Add one in settings.</p>}
+        {due.length===0 && <Card className="rounded-2xl border border-dashed bg-card"><CardContent className="p-4 flex flex-col gap-3"><div className="flex gap-3 items-center"><div className="rounded-xl bg-primary/10 p-3 text-primary"><Bell className="h-5 w-5"/></div><div><p className="font-semibold text-sm">Set your service reminders</p><p className="text-xs text-muted-foreground mt-1">Choose your own distance or day limits. We'll track them from your records.</p></div></div><Button className="h-11 rounded-xl" onClick={()=>openInterval()} disabled={busy||!!error}>Set reminders <ChevronRight className="ml-1 h-4 w-4"/></Button></CardContent></Card>}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {visibleDue.map(item => {
           const remaining = item.kmLeft === null ? '' : item.kmLeft < 0 ? km(Math.abs(item.kmLeft))+' overdue' : item.kmLeft===0 ? 'Due now' : km(item.kmLeft)+' left';
@@ -216,14 +225,14 @@ export default function MaintenancePage() {
 
     <Dialog open={!!mode} onOpenChange={v=>{if(!v)close();}}>
       <DialogContent className="w-[94vw] max-w-md max-h-[88dvh] overflow-y-auto rounded-2xl border-border bg-background p-4 gap-4 sm:p-6">
-        <DialogHeader className="text-left pr-7"><DialogTitle className="text-xl font-bold leading-tight">{mode==='vehicle'?(data.vehicle?'Edit bike':'Set up bike'):mode==='interval'?'Reminder settings':record.key?'Edit service':past?'Last service':'Add service'}</DialogTitle><DialogDescription>{mode==='vehicle'?'Use your actual meter at the end of a completed day.':mode==='interval'?'Set when the task is due.':past?'Enter the last known date and km.':'Select all completed jobs and enter one total bill.'}</DialogDescription></DialogHeader>
+        <DialogHeader className="text-left pr-7"><DialogTitle className="text-xl font-bold leading-tight">{mode==='vehicle'?(data.vehicle?'Edit bike':'Set up bike'):mode==='interval'?(intervalEditing?'Edit reminder':'Reminder settings'):record.key?'Edit service':past?'Last service':'Add service'}</DialogTitle><DialogDescription>{mode==='vehicle'?'Use your actual meter at the end of a completed day.':mode==='interval'?(intervalEditing?'Choose a distance or time limit for this service.':'Choose which services you want to track.'):past?'Enter the last known date and km.':'Select all completed jobs and enter one total bill.'}</DialogDescription></DialogHeader>
         {message&&<p role="status" className="rounded-xl bg-muted p-3 text-sm">{message}</p>}
         {mode==='vehicle'&&<form onSubmit={saveVehicle} className="space-y-3">
+          {!data.vehicle&&<Label className="block space-y-1">Bike name<Input className={field} required maxLength={80} value={vehicle.name} onChange={e=>setVehicle({...vehicle,name:e.target.value})}/></Label>}
           <Label className="block space-y-2"><span className="block">Actual meter (km)</span><Input autoFocus className={field} type="number" inputMode="decimal" required min="0" step="0.1" placeholder="31400" value={vehicle.odometer} onChange={e=>setVehicle({...vehicle,odometer:e.target.value,readingDate:today})}/></Label>
           <p className="text-xs text-muted-foreground">{vehicle.name} · {niceDate(vehicle.readingDate)} · {vehicle.autoKm?'Auto KM on':'Auto KM off'}</p>{data.vehicle && data.vehicle.autoKm && <p className="text-xs text-muted-foreground">Current trip-based estimate: ≈ {km(odometer)}. Saving an actual reading resets the estimate from the selected day; enter it after your last ride.</p>}
-          {!data.vehicle && <label className="flex items-center gap-2 rounded-xl bg-primary/10 p-3 text-sm"><input type="checkbox" checked={vehiclePreset} onChange={e=>setVehiclePreset(e.target.checked)}/> Passion Plus delivery service preset</label>}
           <Button type="button" variant="ghost" className="w-full justify-between" onClick={()=>setDetails(!details)}>Bike name &amp; settings <ChevronDown className="w-4 h-4"/></Button>
-          {details&&<div className="space-y-3"><Label className="block space-y-1">Bike name<Input className={field} required maxLength={80} value={vehicle.name} onChange={e=>{setVehicle({...vehicle,name:e.target.value});if(!data.vehicle)setVehiclePreset(/passion\s*plus/i.test(e.target.value));}}/></Label><Label className="block space-y-1">Reading date<Input className={field} type="date" required max={today} value={vehicle.readingDate} onChange={e=>setVehicle({...vehicle,readingDate:e.target.value})}/></Label><label className="flex gap-2 text-sm"><input type="checkbox" checked={vehicle.autoKm} onChange={e=>setVehicle({...vehicle,autoKm:e.target.checked})}/> Count trip km automatically (same bike only)</label>{data.vehicle&&<Button type="button" variant="ghost" className="w-full text-destructive" disabled={busy} onClick={()=>{if(window.confirm('Delete this bike, all maintenance records and reminders? Trip logs stay unchanged; service costs are removed from profit.'))void submit(()=>change(()=>emptyMaintenance()),'Bike and maintenance history deleted.');}}>Delete bike &amp; history</Button>}</div>}
+          {details&&<div className="space-y-3">{data.vehicle&&<Label className="block space-y-1">Bike name<Input className={field} required maxLength={80} value={vehicle.name} onChange={e=>setVehicle({...vehicle,name:e.target.value})}/></Label>}<Label className="block space-y-1">Reading date<Input className={field} type="date" required max={today} value={vehicle.readingDate} onChange={e=>setVehicle({...vehicle,readingDate:e.target.value})}/></Label><label className="flex gap-2 text-sm"><input type="checkbox" checked={vehicle.autoKm} onChange={e=>setVehicle({...vehicle,autoKm:e.target.checked})}/> Count trip km automatically (same bike only)</label>{data.vehicle&&<Button type="button" variant="ghost" className="w-full text-destructive" disabled={busy} onClick={()=>{if(window.confirm('Delete this bike, all maintenance records and reminders? Trip logs stay unchanged; service costs are removed from profit.'))void submit(()=>change(()=>emptyMaintenance()),'Bike and maintenance history deleted.');}}>Delete bike &amp; history</Button>}</div>}
           <Button type="submit" disabled={busy} className="w-full h-12">Save bike</Button>
         </form>}
         {mode==='record'&&<form onSubmit={saveRecord} className="space-y-4">
@@ -245,17 +254,37 @@ export default function MaintenancePage() {
           <p className="text-xs text-muted-foreground">One bill only. Each selected job resets its own reminder.</p>
           <Button type="submit" disabled={busy} className="w-full h-12 rounded-xl text-base font-semibold text-slate-950">{busy?'Saving…':record.key?'Save changes':'Save service'}</Button>
         </form>}
-        {mode==='interval'&&<form onSubmit={saveInterval} className="space-y-3">
-          <Label className="block space-y-1">Service<select className={selectClass} value={interval.task} onChange={e=>openInterval(e.target.value as Task)}>{TASKS.map(([id,label])=><option key={id} value={id}>{label}</option>)}</select></Label>
-          <div className="grid grid-cols-2 gap-3"><Label className="block space-y-1">Every (km)<Input className={field} type="number" min="0" step="1" value={interval.km} onChange={e=>setInterval({...interval,km:e.target.value})}/></Label><Label className="block space-y-1">Every (days)<Input className={field} type="number" min="0" step="1" value={interval.days} onChange={e=>setInterval({...interval,days:e.target.value})}/></Label></div>
-          <p className="text-xs text-muted-foreground">0 turns off that limit. Follow your bike manual.</p>
-          <details className="rounded-xl bg-muted/40 p-3 text-sm"><summary className="cursor-pointer font-medium">Passion Plus schedule</summary>
-            <ul className="mt-2 space-y-1 text-xs text-muted-foreground"><li>Oil change: 4,000 km or 180 days (delivery preset; Hero normally 6,000 km)</li><li>Full service: 6,000 km or 180 days</li><li>Chain workshop check / clean / lube: 2,000 km; lubricate sooner when dry or dusty</li><li>Air filter replacement: 18,000 km (earlier if dusty)</li><li>Spark plug replacement: 12,000 km</li><li>Fork oil replacement: 30,000 km or 2 years</li></ul>
-            <a className="text-xs underline text-primary" href={PASSION_PLUS_MANUAL} target="_blank" rel="noreferrer">Hero owner manual</a>
-            <Button type="button" variant="outline" className="w-full mt-3" disabled={busy} onClick={()=>{if(window.confirm('Apply Passion Plus intervals? Existing service history and other custom reminders will stay; the six preset intervals will be updated.')) void submit(()=>change(applyPassionPlusPreset),'Passion Plus preset applied.');}}>Apply Passion Plus preset</Button>
-          </details>
-          <Button type="submit" className="w-full h-12" disabled={busy}>Save reminder</Button>
-          <Button type="button" variant="ghost" className="w-full text-destructive" disabled={busy} onClick={()=>{void submit(()=>change(d=>({...d,intervals:{...d.intervals,[interval.task]:{km:0,days:0}}})),'Reminder removed.');}}>Remove reminder</Button>
+        {mode==='interval'&&!intervalEditing&&<div className="space-y-4">
+          <div className="rounded-2xl bg-primary/10 border border-primary/20 flex items-center gap-3 p-3">
+            <div className="rounded-xl bg-primary/15 p-3 text-primary"><Bell className="h-5 w-5"/></div>
+            <div className="min-w-0"><p className="font-bold">{due.length} active {due.length===1?'reminder':'reminders'}</p><p className="text-xs text-muted-foreground">Alerts appear in Bike Service and on your dashboard.</p></div>
+          </div>
+          <div className="space-y-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Service reminders</p>
+            {TASKS.filter(([task])=>CORE_TASKS.includes(task)||data.intervals[task].km>0||data.intervals[task].days>0||showOtherReminders).map(([task,label])=>{
+              const rule=data.intervals[task];
+              const active=rule.km>0||rule.days>0;
+              const Icon=taskIcon(task);
+              return <button type="button" key={task} aria-label={(active?'Edit ':'Add ')+label+' reminder'} disabled={busy||!!error} onClick={()=>openInterval(task)} className="w-full flex items-center gap-3 rounded-xl border bg-card p-3 text-left hover:border-primary/50 focus-visible:ring-2 focus-visible:ring-primary transition-colors">
+                <div className="h-10 w-10 shrink-0 flex items-center justify-center rounded-xl bg-primary/10 text-primary"><Icon className="h-5 w-5"/></div>
+                <div className="flex-1 min-w-0"><p className="font-semibold text-sm leading-snug">{label}</p><p className="text-xs mt-1 text-muted-foreground">{active?[rule.km>0?km(rule.km):'',rule.days>0?rule.days+' days':''].filter(Boolean).join(' or '):'Not set'}</p></div>
+                <span className={'shrink-0 text-xs font-semibold rounded-full px-2.5 py-1 '+(active?'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200':'bg-muted text-muted-foreground')}>{active?'On':'Add'}</span><ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground"/>
+              </button>;
+            })}
+            {TASKS.some(([task])=>!CORE_TASKS.includes(task)&&!data.intervals[task].km&&!data.intervals[task].days)&&<Button type="button" variant="outline" className="w-full h-11 rounded-xl justify-between" onClick={()=>setShowOtherReminders(v=>!v)}>{showOtherReminders?'Show fewer services':'More services'}<ChevronDown className={'w-4 h-4 '+(showOtherReminders?'rotate-180':'')}/></Button>}
+          </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">Use limits from your own bike's service schedule. Turn a reminder off without deleting your service records.</p>
+        </div>}
+        {mode==='interval'&&intervalEditing&&<form onSubmit={saveInterval} className="space-y-4">
+          <Button type="button" variant="ghost" className="h-10 -ml-2" onClick={()=>{setIntervalEditing(false);setMessage('');}} disabled={busy}><ArrowLeft className="mr-1 h-4 w-4"/> All reminders</Button>
+          <div className="flex items-center gap-3 rounded-2xl border bg-card p-4">
+            <div className="h-11 w-11 rounded-xl bg-primary/10 text-primary flex items-center justify-center"><Wrench className="h-6 w-6"/></div><div><p className="font-bold">{taskName(interval.task)}</p><p className="text-xs text-muted-foreground">{data.intervals[interval.task].km||data.intervals[interval.task].days?'Edit existing reminder':'New reminder'}</p></div>
+          </div>
+          <div className="rounded-xl border p-3 space-y-2"><Label className="flex items-center gap-2" htmlFor="reminder-km"><Gauge className="w-4 h-4 text-primary"/> Every (km)</Label><div className="relative"><Input id="reminder-km" className={field+' pr-12 font-semibold'} type="number" inputMode="numeric" min="0" max="1000000" step="1" placeholder="Not set" value={interval.km} onChange={e=>setInterval({...interval,km:e.target.value})}/><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">km</span></div></div>
+          <div className="rounded-xl border p-3 space-y-2"><Label className="flex items-center gap-2" htmlFor="reminder-days"><CalendarDays className="w-4 h-4 text-primary"/> Every (days)</Label><div className="relative"><Input id="reminder-days" className={field+' pr-14 font-semibold'} type="number" inputMode="numeric" min="0" max="36500" step="1" placeholder="Not set" value={interval.days} onChange={e=>setInterval({...interval,days:e.target.value})}/><span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground pointer-events-none">days</span></div></div>
+          <div className="flex items-start gap-2 rounded-xl bg-muted/40 p-3 text-xs text-muted-foreground leading-relaxed"><Clock className="mt-0.5 h-4 w-4 shrink-0"/> Use either limit or both. Leave a limit blank to ignore it. When both are set, whichever comes first is due.</div>
+          <Button type="submit" className="w-full h-12 rounded-xl font-semibold text-base" disabled={busy}>{busy?'Saving…':'Save reminder'}</Button>
+          {!!(data.intervals[interval.task].km||data.intervals[interval.task].days)&&<Button type="button" variant="ghost" className="w-full h-11 rounded-xl text-destructive" disabled={busy} onClick={()=>{void submit(()=>change(d=>({...d,intervals:{...d.intervals,[interval.task]:{km:0,days:0}}})),'Reminder turned off. Service history kept.',true);}}>Turn off reminder</Button>}
         </form>}
       </DialogContent>
     </Dialog>

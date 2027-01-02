@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {emptyMaintenance, currentOdometer, calculateDue, calendarEvent, addCalendarDays} from '../src/lib/maintenance.ts';
 
+// Synthetic reminder limits for deterministic calculation tests, not defaults.
+const configuredMaintenance=()=>{const d=emptyMaintenance();return {...d,intervals:{...d.intervals,oil:{km:4000,days:0},service:{km:6000,days:180},chain:{km:2000,days:0}}};};
 const today = '2027-01-09';
 const vehicle = {name:'Bike',odometer:31400,readingDate:'2026-12-25',autoKm:true};
 const trips = [{date:'2026-12-25',distance:210},{date:'2027-01-08',distance:3300},{date:today,distance:100},{date:'2027-01-10',distance:500},{date:'2027-01-07',distance:-50}];
@@ -12,19 +14,19 @@ test('baseline excludes same-day, future, and negative mileage',()=>{
   assert.equal(currentOdometer(vehicle,trips.slice(0,2),today),34700);
 });
 test('due at the exact km; unknown service history is not marked safe',()=>{
-  const due=calculateDue({...emptyMaintenance(),vehicle,records:[record]},trips,today);
+  const due=calculateDue({...configuredMaintenance(),vehicle,records:[record]},trips,today);
   assert.equal(due.find(r=>r.task==='oil').status,'due');
   assert.equal(due.find(r=>r.task==='oil').dueKm,34800);
   assert.equal(due.find(r=>r.task==='service').status,'missing');
 });
 test('latest record resets the interval; edit/delete trips recomputes the due status',()=>{
-  const d={...emptyMaintenance(),vehicle,records:[record,{...record,key:'oil2',date:today,odometer:34800}]};
+  const d={...configuredMaintenance(),vehicle,records:[record,{...record,key:'oil2',date:today,odometer:34800}]};
   assert.equal(calculateDue(d,trips,today)[0].dueKm,38800);
   assert.equal(calculateDue(d,trips,today)[0].status,'ok');
   assert.equal(calculateDue({...d,records:[record]},trips.slice(0,2),today)[0].status,'soon');
 });
 test('date threshold takes priority over km; calendar uses date boundaries',()=>{
-  const d={...emptyMaintenance(),vehicle,records:[{...record,task:'service',date:'2026-07-13',odometer:31400}]};
+  const d={...configuredMaintenance(),vehicle,records:[{...record,task:'service',date:'2026-07-13',odometer:31400}]};
   assert.equal(calculateDue(d,[],today).find(r=>r.task==='service').status,'due');
   assert.equal(addCalendarDays('2026-12-31',1),'2027-01-01');
   const ics=calendarEvent('Full service','2027-01-09','test',new Date('2027-01-01T00:00:00Z'));
@@ -40,7 +42,7 @@ test('rider KM date estimate uses elapsed calendar days and updates on trip edit
   assert.equal(averageCalendarKm(v,logs,'2027-01-05'),150);
   assert.equal(averageCalendarKm(v,logs.slice(0,2),'2027-01-05'),0);
   assert.equal(averageCalendarKm({...v,autoKm:false},logs,'2027-01-05'),0);
-  const data={...emptyMaintenance(),vehicle:v,records:[record]};
+  const data={...configuredMaintenance(),vehicle:v,records:[record]};
   // 34,800 due - 32,000 current = 2,800 remaining, or 19 days at 150/day.
   assert.equal(calculateDue(data,logs,'2027-01-05').find(r=>r.task==='oil').estimatedKmDate,'2027-01-24');
   assert.equal(calculateDue(data,logs.slice(0,2),'2027-01-05').find(r=>r.task==='oil').estimatedKmDate,null);
@@ -65,28 +67,23 @@ test('quick service defaults to today and labelled estimated km, while history s
   assert.equal(quickRecordDefaults({...vehicle,autoKm:false},trips,today).odometer,'');
 });
 
-test('Passion Plus preset preserves history and unrelated custom reminders', async()=>{
-  const {applyPassionPlusPreset,passionPlusPreset}=await import('../src/lib/maintenance.ts');
-  const d=emptyMaintenance(); d.vehicle=vehicle; d.records=[record]; d.intervals.tyres={km:12000,days:0};
-  const next=applyPassionPlusPreset(d);
-  assert.deepEqual(next.intervals.oil,{km:4000,days:180});
-  assert.deepEqual(next.intervals.service,{km:6000,days:180});
-  assert.deepEqual(next.intervals.chain,{km:2000,days:0});
-  assert.deepEqual(next.intervals.airFilter,{km:18000,days:0});
-  assert.deepEqual(next.intervals.sparkPlug,{km:12000,days:0});
-  assert.deepEqual(next.intervals.forkOil,{km:30000,days:730});
-  assert.deepEqual(next.intervals.tyres,{km:12000,days:0});
-  assert.equal(next.records[0],record);
-  assert.equal(next.vehicle,vehicle);
-  assert.equal(Object.keys(passionPlusPreset()).length,6);
+test('new bikes have no forced schedule; saved custom reminders are independent',()=>{
+  const d=emptyMaintenance();d.vehicle=vehicle;d.records=[record];
+  assert.equal(Object.values(d.intervals).every(i=>i.km===0&&i.days===0),true);
+  assert.deepEqual(calculateDue(d,trips,today),[]);
+  const configured={...d,intervals:{...d.intervals,oil:{km:4000,days:180}}};
+  assert.equal(calculateDue(configured,trips,today).find(i=>i.task==='oil').status,'due');
+  const off={...configured,intervals:{...configured.intervals,oil:{km:0,days:0}}};
+  assert.deepEqual(calculateDue(off,trips,today),[]);
+  assert.equal(off.records[0],record);
 });
 test('combined bill resets all selected services once, edits and deletes restore previous reminders', async()=>{
-  const {recordTasks,maintenanceExpense,applyPassionPlusPreset}=await import('../src/lib/maintenance.ts');
+  const {recordTasks,maintenanceExpense}=await import('../src/lib/maintenance.ts');
   const old={...record,key:'old',task:'service',odometer:30000};
   const combined={...record,key:'multi',task:'service',tasks:['service','oil','chain','oil'],date:today,odometer:34800,cost:900,includeInProfit:true};
   assert.deepEqual(recordTasks(combined),['service','oil','chain']);
   assert.deepEqual(recordTasks(old),['service']);
-  const d=applyPassionPlusPreset({...emptyMaintenance(),vehicle,records:[old,record,combined]});
+  const d=({...configuredMaintenance(),vehicle,records:[old,record,combined]});
   const map=(records)=>Object.fromEntries(calculateDue({...d,records},trips,today).map(x=>[x.task,x]));
   assert.equal(map(d.records).service.dueKm,40800);
   assert.equal(map(d.records).oil.dueKm,38800);
@@ -102,7 +99,7 @@ test('combined bill resets all selected services once, edits and deletes restore
 
 test('due services are first; future calendar picks the earliest limit', async()=>{
   const {prioritizeServices,nextServiceDate}=await import('../src/lib/maintenance.ts');
-  const d={...emptyMaintenance(),vehicle,records:[{...record,key:'service',task:'service',odometer:34800,date:today},record]};
+  const d={...configuredMaintenance(),vehicle,records:[{...record,key:'service',task:'service',odometer:34800,date:today},record]};
   const due=calculateDue(d,trips,today);
   assert.deepEqual(prioritizeServices(due).map(i=>i.status),['due','missing','ok']);
   const base=due.find(i=>i.task==='service');

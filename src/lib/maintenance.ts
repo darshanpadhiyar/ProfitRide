@@ -26,10 +26,7 @@ export function daysBetween(from: string, to: string): number {
 }
 export function emptyMaintenance(): Maintenance {
   const intervals = Object.fromEntries(TASKS.map(([task]) => [task, { km: 0, days: 0 }])) as Record<Task, Interval>;
-  // Editable starting suggestions, not manufacturer specifications.
-  intervals.oil = { km: 4000, days: 0 };
-  intervals.service = { km: 6000, days: 180 };
-  intervals.chain = { km: 2000, days: 0 };
+  // No manufacturer defaults: riders choose their own maintenance limits.
   return { vehicle: null, intervals, records: [] };
 }
 export function currentOdometer(vehicle: Vehicle, trips: TripDistance[], today: string): number {
@@ -125,20 +122,6 @@ export function quickRecordDefaults(vehicle: Vehicle | null, trips: TripDistance
 }
 
 export const CORE_TASKS: Task[] = ['oil','service','chain'];
-export const PASSION_PLUS_MANUAL = 'https://www.heromotocorp.com/content/dam/hero-aem-website/in/service-owner-manual/Passion_June_2026.pdf#page=48';
-
-// Paid-service limits for Passion Plus; oil 4000 km is the rider's
-// conservative heavy-delivery choice instead of the normal 6000 km.
-export function passionPlusPreset(): Partial<Record<Task, Interval>> {
-  return {
-    oil: {km:4000,days:180}, service: {km:6000,days:180},
-    chain: {km:2000,days:0}, airFilter: {km:18000,days:0},
-    sparkPlug: {km:12000,days:0}, forkOil: {km:30000,days:730},
-  };
-}
-export function applyPassionPlusPreset(data: Maintenance): Maintenance {
-  return {...data,intervals:{...data.intervals,...passionPlusPreset()}};
-}
 export function normalizeTasks(tasks: Task[]): Task[] {
   return [...new Set(tasks)].filter(task=>TASKS.some(([id])=>id===task));
 }
