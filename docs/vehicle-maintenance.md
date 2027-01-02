@@ -29,3 +29,5 @@ The service form offers editable examples, not a manufacturer/vehicle preset: oi
 
 ## Rider-friendly quick entry
 The vehicle screen shows the current meter, today's logged distance, monthly service spend and prioritized reminders in a compact layout. Add service opens two-column job tiles with prior history, due status and the selected job's next target. Review / Edit expands the proposed reminder settings. The bill amount and Save button remain visible at the bottom of the dialog while the content scrolls; the rider can adjust date/meter, profit inclusion, notes and history as before.
+
+On phones, date and meter are separate constrained rows with native date styling that avoids overlapping adjoining fields. Editing saved visits opens a compact summary; Edit details expands fields. More jobs is accessible above the grid, and Review reminders is available from the sticky footer. Previously selected optional jobs remain visible without expanding every task.
