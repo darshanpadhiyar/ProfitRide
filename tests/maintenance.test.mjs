@@ -17,7 +17,8 @@ test('due at the exact km; unknown service history is not marked safe',()=>{
   const due=calculateDue({...configuredMaintenance(),vehicle,records:[record]},trips,today);
   assert.equal(due.find(r=>r.task==='oil').status,'due');
   assert.equal(due.find(r=>r.task==='oil').dueKm,34800);
-  assert.equal(due.find(r=>r.task==='service').status,'missing');
+  assert.equal(due.find(r=>r.task==='chain').status,'missing');
+  assert.equal(due.some(r=>r.task==='service'),false);
 });
 test('latest record resets the interval; edit/delete trips recomputes the due status',()=>{
   const d={...configuredMaintenance(),vehicle,records:[record,{...record,key:'oil2',date:today,odometer:34800}]};
@@ -26,10 +27,11 @@ test('latest record resets the interval; edit/delete trips recomputes the due st
   assert.equal(calculateDue({...d,records:[record]},trips.slice(0,2),today)[0].status,'soon');
 });
 test('date threshold takes priority over km; calendar uses date boundaries',()=>{
-  const d={...configuredMaintenance(),vehicle,records:[{...record,task:'service',date:'2026-07-13',odometer:31400}]};
-  assert.equal(calculateDue(d,[],today).find(r=>r.task==='service').status,'due');
+  const base=configuredMaintenance();
+  const d={...base,intervals:{...base.intervals,chain:{km:2000,days:180}},vehicle,records:[{...record,task:'chain',date:'2026-07-13',odometer:31400}]};
+  assert.equal(calculateDue(d,[],today).find(r=>r.task==='chain').status,'due');
   assert.equal(addCalendarDays('2026-12-31',1),'2027-01-01');
-  const ics=calendarEvent('Full service','2027-01-09','test',new Date('2027-01-01T00:00:00Z'));
+  const ics=calendarEvent('Chain clean / lube','2027-01-09','test',new Date('2027-01-01T00:00:00Z'));
   assert.match(ics,/DTSTART;VALUE=DATE:20270109/);
   assert.match(ics,/DTEND;VALUE=DATE:20270110/);
   assert.match(ics,/TRIGGER:-P1D/);
@@ -85,7 +87,7 @@ test('combined bill resets all selected services once, edits and deletes restore
   assert.deepEqual(recordTasks(old),['service']);
   const d=({...configuredMaintenance(),vehicle,records:[old,record,combined]});
   const map=(records)=>Object.fromEntries(calculateDue({...d,records},trips,today).map(x=>[x.task,x]));
-  assert.equal(map(d.records).service.dueKm,40800);
+  assert.equal(map(d.records).service,undefined);
   assert.equal(map(d.records).oil.dueKm,38800);
   assert.equal(map(d.records).chain.dueKm,36800);
   assert.equal(maintenanceExpense(d.records),900);
@@ -93,16 +95,17 @@ test('combined bill resets all selected services once, edits and deletes restore
   assert.equal(map([old,record,edited]).chain.status,'missing');
   assert.equal(maintenanceExpense([old,record,edited]),800);
   assert.equal(map([old,record]).oil.dueKm,34800);
-  assert.equal(map([old,record]).service.dueKm,36000);
+  assert.equal(map([old,record]).service,undefined);
   assert.equal(maintenanceExpense([old,record]),0);
 });
 
 test('due services are first; future calendar picks the earliest limit', async()=>{
   const {prioritizeServices,nextServiceDate}=await import('../src/lib/maintenance.ts');
-  const d={...configuredMaintenance(),vehicle,records:[{...record,key:'service',task:'service',odometer:34800,date:today},record]};
+  const config=configuredMaintenance();
+  const d={...config,intervals:{...config.intervals,airFilter:{km:18000,days:0}},vehicle,records:[{...record,key:'chain',task:'chain',odometer:34800,date:today},record]};
   const due=calculateDue(d,trips,today);
   assert.deepEqual(prioritizeServices(due).map(i=>i.status),['due','missing','ok']);
-  const base=due.find(i=>i.task==='service');
+  const base=due.find(i=>i.task==='chain');
   assert.equal(nextServiceDate({...base,dueDate:'2027-07-08',estimatedKmDate:'2027-02-08'}).estimated,true);
   assert.deepEqual(nextServiceDate({...base,dueDate:'2027-01-18',estimatedKmDate:'2027-02-08'}),{date:'2027-01-18',estimated:false});
   assert.deepEqual(nextServiceDate({...base,dueDate:null,estimatedKmDate:'2027-02-08'}),{date:'2027-02-08',estimated:true});
@@ -133,7 +136,7 @@ test('reading day includes only additional km, supports edits, deletion and lega
   assert.equal(loggedKmForDate([{date:'2027-01-02T12:00:00Z',distance:'400'},{date:'2027-01-02',distance:-20}],'2027-01-02'),400);
 });
 
-test('full service checklist resets only confirmed jobs and keeps one bill',async()=>{
+test('legacy grouped checklist resets only confirmed jobs and keeps one bill',async()=>{
   const {maintenanceExpense}=await import('../src/lib/maintenance.ts');
   const d=configuredMaintenance();d.vehicle=vehicle;
   const previousOil={...record,key:'oldOil'};
@@ -146,19 +149,19 @@ test('full service checklist resets only confirmed jobs and keeps one bill',asyn
   const saved=calculateDue({...d,records:[previousOil,previousChain,combined]},trips,today);
   assert.equal(saved.find(x=>x.task==='oil').dueKm,38800);
   assert.equal(saved.find(x=>x.task==='chain').dueKm,36800);
-  assert.equal(saved.find(x=>x.task==='service').dueKm,40800);
+  assert.equal(saved.some(x=>x.task==='service'),false);
   assert.equal(maintenanceExpense([previousOil,previousChain,combined]),900);
 });
 
-test('smart service: separate oil change is recognized at later full service, without resetting oil',async()=>{
-  const {serviceJobStatus,smartServicePlan}=await import('../src/lib/maintenance.ts');
+test('separate oil change is recognized at a later chain visit without resetting oil',async()=>{
+  const {serviceJobStatus}=await import('../src/lib/maintenance.ts');
   const d=configuredMaintenance();
   d.vehicle={name:'Delivery vehicle',odometer:32150,readingDate:today,autoKm:false};
   const last={...record,key:'visit',task:'service',tasks:['oil','service','chain'],odometer:31800,date:'2026-12-18'};
   d.records=[last];
-  const plan=smartServicePlan(calculateDue(d,[],today));
-  assert.equal(plan.oil.dueKm,35800);
-  assert.equal(plan.service.dueKm,37800);
+  const initial=calculateDue(d,[],today);
+  assert.equal(initial.find(x=>x.task==='oil').dueKm,35800);
+  assert.equal(initial.find(x=>x.task==='service'),undefined);
   const oilOnly={...record,key:'oil-only',odometer:35800,date:'2027-01-22',includeInProfit:true};
   const visitDate='2027-02-01';
   const after={...d,vehicle:{...d.vehicle,odometer:37800,readingDate:visitDate},records:[last,oilOnly]};
@@ -166,12 +169,11 @@ test('smart service: separate oil change is recognized at later full service, wi
   assert.equal(job.status,'ok');
   assert.equal(job.last.key,'oil-only');
   assert.equal(job.kmLeft,2000);
-  assert.equal(smartServicePlan(calculateDue(after,[],visitDate)),null);
-  const full={...record,key:'full',task:'service',tasks:['service'],date:visitDate,odometer:37800,cost:700};
-  const saved=calculateDue({...after,records:[last,oilOnly,full]},[],visitDate);
+  const chain={...record,key:'chain',task:'chain',tasks:['chain'],date:visitDate,odometer:37800,cost:100};
+  const saved=calculateDue({...after,records:[last,oilOnly,chain]},[],visitDate);
   assert.equal(saved.find(i=>i.task==='oil').dueKm,39800);
-  assert.equal(saved.find(i=>i.task==='service').dueKm,43800);
-  assert.equal(serviceJobStatus({...after,records:[last,oilOnly,full]},'service',visitDate,37800,'full').last.key,'visit');
+  assert.equal(saved.find(i=>i.task==='chain').dueKm,39800);
+  assert.equal(serviceJobStatus({...after,records:[last,oilOnly,chain]},'chain',visitDate,37800,'chain').last.key,'visit');
   assert.equal(serviceJobStatus(after,'oil',visitDate,37800,'oil-only').status,'due');
 });
 test('visit checklist respects actual date, actual meter, unknown and disabled reminders',async()=>{
@@ -191,22 +193,22 @@ test('visit checklist respects actual date, actual meter, unknown and disabled r
   assert.equal(serviceJobStatus({...data,intervals:{...data.intervals,oil:{km:4000,days:2}}},'oil','2027-01-04',1500).status,'due');
 });
 
-test('first completed full service configures only selected suggested jobs; saved custom intervals win',async()=>{
+test('first completed service visit configures only selected suggested jobs; saved custom intervals win',async()=>{
   const {recordIntervalChoice,applyRecordIntervals}=await import('../src/lib/maintenance.ts');
   const d=emptyMaintenance();
   d.vehicle={...vehicle,odometer:35000,readingDate:today,autoKm:false};
   d.intervals.oil={km:3200,days:90};
-  const selected=['service','oil','chain','airFilter','sparkPlug','tyres','oilFilter'];
+  const selected=['oil','chain','airFilter','sparkPlug','tyres','oilFilter'];
   assert.equal(recordIntervalChoice(d,'chain').source,'suggested');
   const configured=applyRecordIntervals(d,selected);
   assert.deepEqual(configured.intervals.oil,{km:3200,days:90});
-  assert.deepEqual(configured.intervals.service,{km:6000,days:180});
+  assert.deepEqual(configured.intervals.service,{km:0,days:0});
   assert.deepEqual(configured.intervals.chain,{km:2000,days:0});
   assert.deepEqual(configured.intervals.airFilter,{km:18000,days:0});
   assert.deepEqual(configured.intervals.sparkPlug,{km:12000,days:0});
   for(const task of ['tyres','oilFilter','forkOil','brakes','insurance'])assert.deepEqual(configured.intervals[task],{km:0,days:0});
   assert.equal(d.intervals.chain.km,0,'preview never mutates data');
-  const full={...record,task:'service',tasks:selected,odometer:35000,date:today};
+  const full={...record,task:'oil',tasks:selected,odometer:35000,date:today};
   const due=calculateDue({...configured,records:[full]},[],today);
   assert.equal(due.find(i=>i.task==='oil').dueKm,38200);
   assert.equal(due.find(i=>i.task==='airFilter').dueKm,53000);
@@ -215,14 +217,14 @@ test('first completed full service configures only selected suggested jobs; save
 test('editable and disabled reminder rules persist; unselected drafts and edits do not auto-enable',async()=>{
   const {applyRecordIntervals,setReminderInterval,recordIntervalChoice}=await import('../src/lib/maintenance.ts');
   const d=emptyMaintenance();
-  const saved=applyRecordIntervals(d,['service','oil','chain'],{oil:{km:3000,days:90},chain:{km:0,days:0},airFilter:{km:1000,days:0}});
+  const saved=applyRecordIntervals(d,['oil','chain'],{oil:{km:3000,days:90},chain:{km:0,days:0},airFilter:{km:1000,days:0}});
   assert.deepEqual(saved.intervals.oil,{km:3000,days:90});
   assert.equal(saved.intervals.airFilter.km,0);
   assert.deepEqual(saved.disabledAutoReminders,['chain']);
   assert.equal(recordIntervalChoice(saved,'chain').source,'off');
   assert.equal(applyRecordIntervals(saved,['chain']).intervals.chain.km,0);
   assert.equal(applyRecordIntervals(saved,['airFilter'],{},false).intervals.airFilter.km,0);
-  const edit=applyRecordIntervals(saved,['service','airFilter','sparkPlug'],{},['airFilter']);
+  const edit=applyRecordIntervals(saved,['airFilter','sparkPlug'],{},['airFilter']);
   assert.equal(edit.intervals.airFilter.km,18000);
   assert.equal(edit.intervals.sparkPlug.km,0);
   const reenabled=setReminderInterval(saved,'chain',{km:800,days:7});
@@ -230,4 +232,20 @@ test('editable and disabled reminder rules persist; unselected drafts and edits 
   assert.deepEqual(recordIntervalChoice(reenabled,'chain').interval,{km:800,days:7});
   const disabled=setReminderInterval(reenabled,'chain',{km:0,days:0});
   assert.equal(recordIntervalChoice(disabled,'chain').source,'off');
+});
+
+test('removed full service is never a new reminder; legacy grouped history and cost stay intact',async()=>{
+  const {INDIVIDUAL_TASKS,recordTasks,maintenanceExpense,recordIntervalChoice,applyRecordIntervals}=await import('../src/lib/maintenance.ts');
+  const d=configuredMaintenance();
+  const old={...record,task:'service',tasks:['service','oil'],odometer:30000,cost:900,includeInProfit:true};
+  const legacyOnly={...old,key:'legacy-only',tasks:['service'],cost:700};
+  const data={...d,vehicle,records:[old,legacyOnly]};
+  assert.equal(INDIVIDUAL_TASKS.some(([id])=>id==='service'),false);
+  assert.deepEqual(recordTasks(old),['service','oil']);
+  assert.deepEqual(recordTasks(legacyOnly),['service']);
+  assert.equal(maintenanceExpense(data.records),1600);
+  assert.equal(calculateDue(data,trips,today).some(i=>i.task==='service'),false);
+  assert.equal(calculateDue(data,trips,today).find(i=>i.task==='oil').dueKm,34000);
+  assert.equal(recordIntervalChoice(data,'service').source,'off');
+  assert.deepEqual(applyRecordIntervals(data,['service'],{service:{km:2,days:1}}).intervals.service,d.intervals.service);
 });

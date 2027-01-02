@@ -14,7 +14,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { Wrench, Plus, CalendarDays, Pencil, Trash2, Loader2, ChevronDown, Check, Droplet, Link2, Gauge, Wallet, History, CircleAlert, ChevronRight, Bike, Clock, Bell, ArrowLeft } from 'lucide-react';
-import { calculateDue, prioritizeServices, serviceJobStatus, smartServicePlan, recordIntervalChoice, applyRecordIntervals, setReminderInterval, addCalendarDays, type RecordIntervalDraft, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
+import { calculateDue, prioritizeServices, serviceJobStatus, recordIntervalChoice, applyRecordIntervals, setReminderInterval, addCalendarDays, type RecordIntervalDraft, nextServiceDate, calendarEvent, currentOdometer, loggedKmForDate, readingDayAdditionalKm, todayLocal, emptyMaintenance, quickRecordDefaults, TASKS, INDIVIDUAL_TASKS, CORE_TASKS, recordTasks, normalizeTasks, type Task, type Vehicle, type MaintenanceRecord, type Interval } from '@/lib/maintenance';
 
 const num = (value: string) => value.trim() === '' ? NaN : Number(value);
 const validNumber = (value: number, max: number) => Number.isFinite(value) && value >= 0 && value <= max;
@@ -22,8 +22,6 @@ const money = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFraction
 const km = (n: number) => Math.round(n).toLocaleString('en-IN') + ' km';
 const niceDate = (date: string) => date ? new Date(date+'T00:00:00').toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'}) : '';
 const taskName = (task: Task) => TASKS.find(([id])=>id===task)?.[1] ?? 'Other';
-// Frequently recorded jobs during a full service, not a required service package.
-const FULL_SERVICE_JOBS: Task[] = ['oil','chain','brakes','airFilter','sparkPlug','tyres'];
 const field = 'h-12 w-full min-w-0 rounded-xl border-border bg-muted/30 text-base shadow-none focus-visible:ring-primary';
 const taskIcon = (task: Task) => task==='oil'?Droplet:task==='chain'?Link2:task==='service'?Wrench:Gauge;
 const statusStyles = { due: {label:'Due now',badge:'bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200',bar:'bg-red-500',value:'text-red-700 dark:text-red-300'}, soon: {label:'Due soon',badge:'bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200',bar:'bg-amber-500',value:'text-amber-700 dark:text-amber-300'}, ok: {label:'On track',badge:'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200',bar:'bg-emerald-500',value:'text-foreground'}, missing: {label:'Not set',badge:'bg-muted text-muted-foreground',bar:'bg-muted',value:'text-foreground'} } as const;
@@ -62,7 +60,6 @@ export default function MaintenancePage() {
   const readingDayLogged = data.vehicle ? loggedKmForDate(entries,data.vehicle.readingDate) : 0;
   const readingDayExcluded = data.vehicle?.autoKm && readingDayLogged > 0 ? readingDayLogged-readingDayAdditionalKm(data.vehicle,entries) : 0;
   const due = prioritizeServices(calculateDue(data, entries, today));
-  const plan = smartServicePlan(due);
   const urgentCount = due.filter(i=>i.status === 'due').length;
   const soonCount = due.filter(i=>i.status === 'soon').length;
   const missingCore = due.filter(i=>CORE_TASKS.includes(i.task) && i.status === 'missing').length;
@@ -70,13 +67,14 @@ export default function MaintenancePage() {
   const visibleDue = showExtraDue ? due : due.filter(i=> CORE_TASKS.includes(i.task) || i.status === 'due' || i.status === 'soon');
   const records = [...data.records].sort((a,b) => b.date.localeCompare(a.date) || b.odometer - a.odometer);
   const monthly = records.filter(r => r.date.startsWith(today.slice(0,7))).reduce((s,r) => s + r.cost, 0);
-  const fullService = record.tasks.includes('service');
+  const selectedJobs = record.tasks.filter(t=>t!=='service');
+  const legacyVisit = !!record.key && record.tasks.includes('service');
   const overrides = Object.fromEntries(Object.entries(recordRules).map(([task,rule])=>[task,{km:num(rule.km||'0'),days:num(rule.days||'0')}])) as RecordIntervalDraft;
   const originalRecord = data.records.find(r=>r.key===record.key);
   const originalTasks = originalRecord ? recordTasks(originalRecord):[];
   const ruleChoice = (task:Task)=>recordIntervalChoice(data,task,overrides,!record.key||!originalTasks.includes(task));
-  const activeRecordReminders = record.tasks.filter(task=>{const i=ruleChoice(task).interval;return i.km>0||i.days>0;}).length;
-  const suggestedCount = record.tasks.filter(task=>ruleChoice(task).source==='suggested').length;
+  const activeRecordReminders = selectedJobs.filter(task=>{const i=ruleChoice(task).interval;return i.km>0||i.days>0;}).length;
+  const suggestedCount = selectedJobs.filter(task=>ruleChoice(task).source==='suggested').length;
   function editRecordRule(task:Task) {
     const rule=ruleChoice(task).interval;
     setRecordRules(r=>({...r,[task]:r[task]??{km:rule.km?String(rule.km):'',days:rule.days?String(rule.days):''}}));
@@ -84,8 +82,9 @@ export default function MaintenancePage() {
   }
   const visitMeter = record.odometer.trim() && Number.isFinite(num(record.odometer)) && num(record.odometer)>=0 ? num(record.odometer) : null;
   const visitStatus = (task: Task) => serviceJobStatus(data,task,record.date,visitMeter,record.key);
-  const dueJobs = FULL_SERVICE_JOBS.filter(task=>visitStatus(task).status==='due'&&!record.tasks.includes(task));
+  const dueJobs = INDIVIDUAL_TASKS.map(([task])=>task).filter(task=>!['insurance','puc','puncture','other'].includes(task)&&visitStatus(task).status==='due'&&!record.tasks.includes(task));
   function toggleJob(id: Task) {
+    if(id==='service') return;
     setRecord(r=>({...r,tasks:r.tasks.includes(id)?r.tasks.filter(t=>t!==id):[...r.tasks,id]}));
   }
 
@@ -97,9 +96,9 @@ export default function MaintenancePage() {
   function openRecord(task?: Task, existing?: MaintenanceRecord, previous = false) {
     setRecordRules({});setEditingRecordRule(null);
     setPast(previous); setDetails(previous || !!existing || !data.vehicle?.autoKm);
-    setShowOtherTasks(existing ? recordTasks(existing).some(t=>recordTasks(existing).includes('service') ? t!=='service'&&!FULL_SERVICE_JOBS.includes(t) : !CORE_TASKS.includes(t)) : !!task && !CORE_TASKS.includes(task));
+    setShowOtherTasks(existing ? recordTasks(existing).some(t=>t!=='service'&&!CORE_TASKS.includes(t)) : !!task && task!=='service' && !CORE_TASKS.includes(task));
     setRecord(existing ? { ...existing, tasks: recordTasks(existing), odometer: String(existing.odometer), cost: String(existing.cost), includeInProfit: existing.includeInProfit === true, odometerEstimated: existing.odometerEstimated === true } :
-      { key: '', task: task ?? 'oil', tasks: task ? [task] : [], cost: '', notes: '', ...quickRecordDefaults(data.vehicle, entries, today, previous) });
+      { key: '', task: task ?? 'oil', tasks: task && task!=='service' ? [task] : [], cost: '', notes: '', ...quickRecordDefaults(data.vehicle, entries, today, previous) });
     setMessage(''); setMode('record');
   }
   function openInterval(task?: Task) {
@@ -139,7 +138,7 @@ export default function MaintenancePage() {
     if (!record.date || record.date > today || !validNumber(value, 10000000) || !validNumber(cost, 10000000))
       return setMessage('Enter a valid date, km and amount (0 if free).');
     if (record.odometerEstimated && record.date !== today && (!record.key || data.records.find(r=>r.key===record.key)?.date !== record.date)) return setMessage('Enter the meter reading for that past date.');
-    const tasks = normalizeTasks(record.tasks);
+    const tasks = normalizeTasks(record.tasks).filter(t=>t!=='service'||legacyVisit);
     if (!tasks.length) return setMessage('Select at least one completed service.');
     for(const task of tasks){
       const rule=overrides[task];
@@ -223,11 +222,6 @@ export default function MaintenancePage() {
           <Button variant="outline" size="sm" className="h-11 shrink-0 rounded-xl" onClick={()=>openRecord(undefined,undefined,true)} disabled={busy||!!error}>Add past</Button>
         </div>}
         {due.length===0 && <Card className="rounded-2xl border border-dashed bg-card"><CardContent className="p-4 flex flex-col gap-3"><div className="flex gap-3 items-center"><div className="rounded-xl bg-primary/10 p-3 text-primary"><Bell className="h-5 w-5"/></div><div><p className="font-semibold text-sm">Set your service reminders</p><p className="text-xs text-muted-foreground mt-1">Choose your own distance or day limits. We'll track them from your records.</p></div></div><Button className="h-11 rounded-xl" onClick={()=>openInterval()} disabled={busy||!!error}>Set reminders <ChevronRight className="ml-1 h-4 w-4"/></Button></CardContent></Card>}
-        {plan&&<div className="rounded-2xl border border-primary/30 bg-primary/5 p-3 sm:p-4 space-y-3">
-          <div className="flex gap-3 items-start"><div className="h-10 w-10 rounded-xl bg-primary/15 text-primary grid place-items-center shrink-0"><Wrench className="h-5 w-5"/></div><div className="min-w-0"><p className="text-sm font-bold">Smart service planning</p><p className="text-xs leading-relaxed text-muted-foreground mt-1">Consider one visit for oil and full service. Keep the earlier due limit; only log work actually done.</p></div></div>
-          <div className="grid grid-cols-2 gap-2">{[plan.oil,plan.service].map(item=><div key={item.task} className="rounded-xl border bg-card p-2.5 min-w-0"><p className="text-xs font-semibold">{item.label}</p><p className="text-sm font-bold tabular-nums mt-1">{item.status==='due'?'Due now':item.dueKm!==null?'At '+km(item.dueKm):item.dueDate?niceDate(item.dueDate):'Check reminder'}</p>{item.dueDate&&item.dueKm!==null&&<p className="text-[11px] text-muted-foreground">By {niceDate(item.dueDate)}</p>}</div>)}</div>
-          <div className="grid grid-cols-2 gap-2"><Button type="button" variant="outline" className="h-11 rounded-xl px-2 text-xs sm:text-sm" disabled={busy||!!error} onClick={()=>openRecord('oil')}>Log oil only</Button><Button type="button" className="h-11 rounded-xl px-2 text-xs sm:text-sm" disabled={busy||!!error} onClick={()=>openRecord('service')}>Log full service</Button></div>
-        </div>}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {visibleDue.map(item => {
           const remaining = item.kmLeft === null ? '' : item.kmLeft < 0 ? km(Math.abs(item.kmLeft))+' overdue' : item.kmLeft===0 ? 'Due now' : km(item.kmLeft)+' left';
@@ -268,8 +262,8 @@ export default function MaintenancePage() {
           const isFull=jobs.includes('service');
           const included=jobs.filter(t=>t!=='service');
           return <div key={r.key} className="p-3 flex items-center justify-between gap-2 sm:p-4">
-            <div className="min-w-0 flex-1"><p className="font-semibold text-sm leading-snug break-words">{isFull?'Full service':jobs.map(taskName).join(' + ')}</p>
-              {isFull&&included.length>0&&<p className="mt-1 text-xs leading-relaxed text-foreground/80 break-words">{included.map(taskName).join(' · ')}</p>}
+            <div className="min-w-0 flex-1"><p className="font-semibold text-sm leading-snug break-words">{isFull?'Full service (previous visit)':jobs.length>1?'Service visit':jobs.map(taskName).join(' + ')}</p>
+              {(isFull||jobs.length>1)&&included.length>0&&<p className="mt-1 text-xs leading-relaxed text-foreground/80 break-words">{included.map(taskName).join(' · ')}</p>}
               <p className="mt-1 text-xs text-muted-foreground">{niceDate(r.date)} · {r.odometerEstimated?'≈ ':''}{km(r.odometer)}</p>
             </div>
             <strong className="shrink-0 text-sm font-semibold tabular-nums">{money(r.cost)}</strong><Button size="icon" variant="ghost" className="shrink-0 h-11 w-11 rounded-xl" aria-label="Edit service" disabled={busy||!!error} onClick={()=>openRecord(r.task,r)}><Pencil className="w-4 h-4"/></Button>
@@ -324,21 +318,12 @@ export default function MaintenancePage() {
         </form>}
         {mode==='record'&&<form onSubmit={saveRecord} className="space-y-4">
           <fieldset className="space-y-2"><legend className="text-sm font-medium">Jobs completed</legend>
-            {!fullService ? <>
-              <div className={'grid gap-2 grid-cols-2 '+(!showOtherTasks?'min-[390px]:grid-cols-3':'')}>{TASKS.filter(([id])=>showOtherTasks || CORE_TASKS.includes(id) || record.tasks.includes(id)).map(([id,label])=>{
-                const Icon=taskIcon(id);const selected=record.tasks.includes(id);
-                return <button key={id} type="button" aria-pressed={selected} className={'relative min-w-0 min-h-[76px] rounded-xl border px-2 py-3 text-xs sm:text-sm font-semibold flex flex-col items-center justify-center gap-1.5 text-center leading-snug transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary '+(selected?'border-primary bg-primary/10 text-primary':'border-border bg-card text-foreground hover:bg-muted/40')} onClick={()=>toggleJob(id)}><Icon className="h-5 w-5 shrink-0" aria-hidden/><span>{label}</span>{selected&&<Check className="absolute top-1.5 right-1.5 w-3.5 h-3.5" aria-hidden/>}</button>;
-              })}</div>
-              <Button type="button" variant="ghost" size="sm" className="w-full h-10" onClick={()=>setShowOtherTasks(!showOtherTasks)}>{showOtherTasks?'Show fewer jobs':'Other jobs'}</Button>
-            </> : <div className="rounded-2xl border border-primary/25 bg-primary/5 p-3 space-y-3">
-              <button type="button" aria-pressed="true" aria-label="Full service" onClick={()=>toggleJob('service')} className="flex items-center w-full gap-3 p-2.5 rounded-xl border border-primary/40 bg-primary/10 text-left">
-                <div className="h-9 w-9 rounded-lg bg-primary/15 grid place-items-center shrink-0 text-primary"><Wrench className="h-5 w-5"/></div>
-                <div className="flex-1 min-w-0"><p className="text-sm font-bold">Full service</p><p className="text-xs text-muted-foreground">Selected · tap to remove</p></div><Check className="h-5 w-5 shrink-0 text-primary"/>
-              </button>
-              <div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold">What was done?</p><p className="text-xs text-muted-foreground mt-0.5">Tick only jobs done this visit.</p></div>
+            <div className="rounded-2xl border border-primary/25 bg-primary/5 p-3 space-y-3">
+              {legacyVisit&&<p className="rounded-xl border bg-card p-2.5 text-xs text-muted-foreground">Previous service visit retained for history. Only select individual jobs actually completed on that visit.</p>}
+              <div className="flex items-center justify-between gap-2"><div className="min-w-0"><p className="text-sm font-semibold">What was done?</p><p className="text-xs text-muted-foreground mt-0.5">Select one or more completed jobs.</p></div>
                 <Button type="button" size="sm" variant="outline" disabled={!dueJobs.length} className="h-10 shrink-0 px-2 text-xs rounded-lg" onClick={()=>setRecord(r=>({...r,tasks:normalizeTasks([...r.tasks,...dueJobs])}))}><Plus className="h-3.5 w-3.5 mr-1"/> Select due</Button>
               </div>
-              <div className="space-y-2">{(showOtherTasks?TASKS.map(([id])=>id).filter(id=>id!=='service'):normalizeTasks(['oil','chain','airFilter','sparkPlug',...FULL_SERVICE_JOBS.filter(t=>visitStatus(t).status==='due'||visitStatus(t).status==='soon'),...record.tasks.filter(t=>t!=='service')])).map(id=>{
+              <div className="space-y-2">{(showOtherTasks?INDIVIDUAL_TASKS.map(([id])=>id):normalizeTasks([...CORE_TASKS,...INDIVIDUAL_TASKS.map(([id])=>id).filter(t=>visitStatus(t).status==='due'||visitStatus(t).status==='soon'),...selectedJobs])).map(id=>{
                 const selected=record.tasks.includes(id);
                 const previous=visitStatus(id);
                 const remaining = [previous.kmLeft!==null&&previous.kmLeft>0?km(previous.kmLeft)+' left':'',previous.daysLeft!==null&&previous.daysLeft>0?previous.daysLeft+' days left':''].filter(Boolean).join(' · ');
@@ -353,10 +338,10 @@ export default function MaintenancePage() {
                   </span>
                 </button>;
               })}</div>
-              <p className="text-xs text-muted-foreground leading-relaxed">Green check = previous job recorded and not due. Leave it unticked unless repeated today. Ask your mechanic if the job is needed.</p>
+              <p className="text-xs text-muted-foreground leading-relaxed">Green check means already serviced and not due. Leave it unticked unless repeated.</p>
               <Button type="button" variant="ghost" size="sm" className="w-full h-10 justify-between rounded-xl" onClick={()=>setShowOtherTasks(!showOtherTasks)}>{showOtherTasks?'Show fewer jobs':'More jobs'}<ChevronDown className={'h-4 w-4 '+(showOtherTasks?'rotate-180':'')}/></Button>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground"><Check className="h-4 w-4 shrink-0 text-emerald-500"/>{record.tasks.length} selected · one service bill</div>
-            </div>}
+              <div className="flex items-center gap-2 text-xs text-muted-foreground"><Check className="h-4 w-4 shrink-0 text-emerald-500"/>{selectedJobs.length} selected · one service bill</div>
+            </div>
           </fieldset>
           <Label className="block space-y-2"><span className="block">Total bill (₹){past?' · optional':''}</span><Input className={field+" h-14 text-2xl font-bold tabular-nums"} inputMode="decimal" type="number" min="0" step="0.01" placeholder="0" required={!past} value={record.cost} onChange={e=>setRecord({...record,cost:e.target.value})}/></Label>
           {!details&&<div className="rounded-xl border bg-muted/30 p-3 flex justify-between items-center gap-2 text-sm"><div className="min-w-0 space-y-1"><p className="font-medium flex items-center gap-2"><CalendarDays className="h-4 w-4 text-muted-foreground shrink-0"/>{niceDate(record.date)}</p><p className="text-xs text-muted-foreground flex items-center gap-2"><Gauge className="h-4 w-4 shrink-0"/>{record.odometerEstimated?'Estimated: ':''}{km(num(record.odometer))}</p></div><Button type="button" size="sm" variant="ghost" className="h-11 shrink-0 rounded-xl" onClick={()=>setDetails(true)}>Edit details</Button></div>}
@@ -369,9 +354,9 @@ export default function MaintenancePage() {
             <Label className="block space-y-1">Notes (optional)<Textarea maxLength={500} value={record.notes} onChange={e=>setRecord({...record,notes:e.target.value})}/></Label>
             {record.key&&<Button type="button" variant="ghost" disabled={busy} className="w-full text-destructive" onClick={()=>{if(window.confirm('Delete this record? The next reminder and included profit cost will recalculate.'))void submit(()=>change(d=>({...d,records:d.records.filter(r=>r.key!==record.key)})),'Record deleted.');}}><Trash2 className="w-4 h-4 mr-2"/> Delete record</Button>}
           </div>}
-          {!!record.tasks.length&&<section aria-label="Next reminders" className="rounded-2xl border border-primary/25 bg-card overflow-hidden">
+          {!!selectedJobs.length&&<section aria-label="Next reminders" className="rounded-2xl border border-primary/25 bg-card overflow-hidden">
             <div className="p-3 flex items-start gap-2 bg-primary/5"><Bell className="h-5 w-5 mt-0.5 shrink-0 text-primary"/><div className="min-w-0 flex-1"><p className="font-bold text-sm">Next reminders</p><p className="mt-0.5 text-xs text-muted-foreground">{activeRecordReminders} to update{suggestedCount>0?' · '+suggestedCount+' new suggestions':''}. Edit any limit below.</p></div></div>
-            <div className="divide-y divide-border">{record.tasks.map(task=>{
+            <div className="divide-y divide-border">{selectedJobs.map(task=>{
               const {interval:rule,source}=ruleChoice(task);
               const active=rule.km>0||rule.days>0;
               const valid=validNumber(rule.km,1000000)&&validNumber(rule.days,36500)&&Number.isInteger(rule.km)&&Number.isInteger(rule.days);
@@ -398,7 +383,7 @@ export default function MaintenancePage() {
           </div>
           <div className="space-y-2">
             <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Service reminders</p>
-            {TASKS.filter(([task])=>CORE_TASKS.includes(task)||data.intervals[task].km>0||data.intervals[task].days>0||showOtherReminders).map(([task,label])=>{
+            {INDIVIDUAL_TASKS.filter(([task])=>CORE_TASKS.includes(task)||data.intervals[task].km>0||data.intervals[task].days>0||showOtherReminders).map(([task,label])=>{
               const rule=data.intervals[task];
               const active=rule.km>0||rule.days>0;
               const Icon=taskIcon(task);
@@ -408,7 +393,7 @@ export default function MaintenancePage() {
                 <span className={'shrink-0 text-xs font-semibold rounded-full px-2.5 py-1 '+(active?'bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200':'bg-muted text-muted-foreground')}>{active?'On':'Add'}</span><ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground"/>
               </button>;
             })}
-            {TASKS.some(([task])=>!CORE_TASKS.includes(task)&&!data.intervals[task].km&&!data.intervals[task].days)&&<Button type="button" variant="outline" className="w-full h-11 rounded-xl justify-between" onClick={()=>setShowOtherReminders(v=>!v)}>{showOtherReminders?'Show fewer services':'More services'}<ChevronDown className={'w-4 h-4 '+(showOtherReminders?'rotate-180':'')}/></Button>}
+            {INDIVIDUAL_TASKS.some(([task])=>!CORE_TASKS.includes(task)&&!data.intervals[task].km&&!data.intervals[task].days)&&<Button type="button" variant="outline" className="w-full h-11 rounded-xl justify-between" onClick={()=>setShowOtherReminders(v=>!v)}>{showOtherReminders?'Show fewer services':'More services'}<ChevronDown className={'w-4 h-4 '+(showOtherReminders?'rotate-180':'')}/></Button>}
           </div>
           <p className="text-xs leading-relaxed text-muted-foreground">Use limits from your own vehicle's service schedule. Turn a reminder off without deleting your service records.</p>
         </div>}

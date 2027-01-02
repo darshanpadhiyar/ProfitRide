@@ -5,6 +5,8 @@ export const TASKS = [
   ['puc', 'PUC'], ['other', 'Other'],
 ] as const;
 export type Task = typeof TASKS[number][0];
+// Retain the legacy service key for existing bills; never offer it as a new job or reminder.
+export const INDIVIDUAL_TASKS = TASKS.filter(([task])=>task!=='service');
 export type Interval = { km: number; days: number };
 export type Vehicle = { name: string; odometer: number; readingDate: string; autoKm: boolean; readingDayIncludedKm?: number | null };
 export type MaintenanceRecord = {
@@ -64,7 +66,7 @@ export function calculateDue(data: Maintenance, trips: TripDistance[], today: st
   if (!data.vehicle) return [];
   const odometer = currentOdometer(data.vehicle, trips, today);
   const dailyKm = averageCalendarKm(data.vehicle, trips, today);
-  return TASKS.flatMap<MaintenanceDue>(([task, label]) => {
+  return INDIVIDUAL_TASKS.flatMap<MaintenanceDue>(([task, label]) => {
     const interval = data.intervals[task];
     if (!interval || (!interval.km && !interval.days)) return [];
     const last = data.records.filter(r => recordTasks(r).includes(task) && r.date <= today)
@@ -141,7 +143,7 @@ export function quickRecordDefaults(vehicle: Vehicle | null, trips: TripDistance
   };
 }
 
-export const CORE_TASKS: Task[] = ['oil','service','chain'];
+export const CORE_TASKS: Task[] = ['oil','chain','airFilter','sparkPlug'];
 export function normalizeTasks(tasks: Task[]): Task[] {
   return [...new Set(tasks)].filter(task=>TASKS.some(([id])=>id===task));
 }
@@ -169,33 +171,18 @@ export function serviceJobStatus(data: Maintenance, task: Task, date: string, od
   return { last, kmLeft, daysLeft, status };
 }
 
-// An optional earlier combined visit, never a rescheduling rule. No changes
-// to configured intervals or deadlines. If oil comes later, its own reminder
-// stays independent; the checklist shows that it may already be up to date.
-export function smartServicePlan(items: MaintenanceDue[]) {
-  const oil = items.find(i=>i.task==='oil');
-  const service = items.find(i=>i.task==='service');
-  if (!oil?.last || !service?.last) return null;
-  const kmGap = oil.dueKm!==null && service.dueKm!==null ? service.dueKm-oil.dueKm : null;
-  const dateGap = oil.dueDate && service.dueDate ? daysBetween(oil.dueDate,service.dueDate) : null;
-  const bothNear = (oil.status==='due'||oil.status==='soon') && (service.status==='due'||service.status==='soon');
-  // 2,000 km / 14 days are suggestion windows only, not service intervals.
-  const similarTargets = kmGap!==null ? kmGap>=0 && kmGap<=2000 : dateGap!==null && dateGap>=0 && dateGap<=14;
-  if (!bothNear && !similarTargets) return null;
-  return {oil, service};
-}
-
 // Editable starting points for typical commuter-bike upkeep. These aren't a
 // manufacturer preset or replacement instructions. Only offered for completed
 // jobs; the rider can change them to match their manual and riding conditions.
 const JOB_SUGGESTIONS: Partial<Record<Task,Interval>> = {
-  oil:{km:4000,days:180}, service:{km:6000,days:180}, chain:{km:2000,days:0},
+  oil:{km:4000,days:180}, chain:{km:2000,days:0},
   airFilter:{km:18000,days:0}, sparkPlug:{km:12000,days:0},
   forkOil:{km:30000,days:730},
 };
 export type RecordIntervalDraft = Partial<Record<Task,Interval>>;
 const hasInterval = (i:Interval|undefined) => !!i && (i.km>0 || i.days>0);
 export function recordIntervalChoice(data:Maintenance,task:Task,overrides:RecordIntervalDraft={},allowSuggestions=true) {
+  if(task==='service') return {interval:{km:0,days:0},source:'off' as const};
   const current=data.intervals[task] ?? {km:0,days:0};
   if (overrides[task]) return {interval:overrides[task]!,source:'custom' as const};
   if (hasInterval(current)) return {interval:current,source:'saved' as const};
@@ -209,7 +196,7 @@ export function recordIntervalChoice(data:Maintenance,task:Task,overrides:Record
 export function applyRecordIntervals(data:Maintenance,tasks:Task[],overrides:RecordIntervalDraft={},allowSuggestions:boolean|Task[]=true):Maintenance {
   const intervals={...data.intervals};
   const disabled=new Set(data.disabledAutoReminders??[]);
-  for(const task of normalizeTasks(tasks)){
+  for(const task of normalizeTasks(tasks).filter(t=>t!=='service')){
     const choice=recordIntervalChoice(data,task,overrides,typeof allowSuggestions==='boolean'?allowSuggestions:allowSuggestions.includes(task));
     if(choice.source==='custom'||choice.source==='suggested'){
       intervals[task]={...choice.interval};
